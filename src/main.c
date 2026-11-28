@@ -130,6 +130,12 @@ static void Hide_Toggle(void);
 static void Hide_Resync(bool live);
 
 static Texture2D gameBoxarts[MAX_GAMES];
+/* Scraped cover not yet shown: the tile stays the red NEW placeholder
+ * until the hide-game flip reveals it (A starts the flip, or it starts
+ * itself if the tile is on-screen when the scrape finishes). */
+static unsigned char coverRevealPend[MAX_GAMES];
+static unsigned char coverRevealFlip[MAX_GAMES];
+static float coverRevealT[MAX_GAMES];
 /* Cached even after the GPU texture is unloaded, so the mosaic does not jump. */
 static float boxartMetaW[MAX_GAMES];
 static float boxartMetaH[MAX_GAMES];
@@ -830,6 +836,9 @@ void UnloadAllBoxarts(void) {
         coverSlotKey[i][0] = '\0';
         boxartMetaW[i] = 0.0f;
         boxartMetaH[i] = 0.0f;
+        coverRevealPend[i] = 0;
+        coverRevealFlip[i] = 0;
+        coverRevealT[i] = 0.0f;
     }
     coverSlotN = 0;
 }
@@ -4427,8 +4436,116 @@ static void ScrapeMenu_Cancel(void)
     Msg_Set(&scrapeMsg, S_SCRAPE_CANCELLED, 0, NULL);
 }
 
+/* Show the NEW face while a scraped cover is still unrevealed, including
+ * the first half of the flip (scale 1→0 with HideAnim_FlipScale). */
+static int CoverReveal_ShowNew(int idx)
+{
+    if (idx < 0 || idx >= MAX_GAMES || !coverRevealPend[idx]) return 0;
+    if (!coverRevealFlip[idx]) return 1;
+    return coverRevealT[idx] < HIDEANIM_FLIP_SEC;
+}
+
+static void CoverReveal_Start(int idx)
+{
+    if (idx < 0 || idx >= MAX_GAMES || !coverRevealPend[idx]) return;
+    if (coverRevealFlip[idx]) return;
+    coverRevealFlip[idx] = 1;
+    coverRevealT[idx] = 0.0f;
+    Sfx_Play(SFX_PLUCK);
+}
+
+static int CoverReveal_SlotVisible(int idx)
+{
+    GridLayout g;
+    Rectangle slot;
+    if (currentState != MOSAIC) return 0;
+    if (idx < 0 || idx >= ActiveGameCount() || idx >= MAX_GAMES) return 0;
+    g = GetGridLayout();
+    if (g.rowCount < 1) return 0;
+    slot = g.slots[idx];
+    return slot.y + slot.height - viewportY > 0.0f
+        && slot.y - viewportY < (float)g.screenH;
+}
+
+static int CoverReveal_GridIndex(int scrapeIdx)
+{
+    int n, i;
+    if (scrapeIdx < 0) return -1;
+    n = ActiveGameCount();
+    if (n > MAX_GAMES) n = MAX_GAMES;
+    if (scrapeListCount > 0) {
+        const char *title = (scrapeIdx < scrapeListCount) ? scrapeListTitle[scrapeIdx] : NULL;
+        const char *rel = (scrapeIdx < scrapeListCount) ? scrapeListDest[scrapeIdx] : NULL;
+        if (title && title[0]) {
+            for (i = 0; i < n; i++) {
+                const GameEntry *g = &ActiveGames()[i];
+                if (g->title && strcmp(g->title, title) == 0) return i;
+            }
+        }
+        if (rel && rel[0]) {
+            for (i = 0; i < n; i++) {
+                const GameEntry *g = &ActiveGames()[i];
+                if (g->boxartPath && strcmp(g->boxartPath, rel) == 0) return i;
+            }
+        }
+        return -1;
+    }
+    return (scrapeIdx < n) ? scrapeIdx : -1;
+}
+
+static void CoverReveal_Arm(int gi)
+{
+    if (gi < 0 || gi >= ActiveGameCount() || gi >= MAX_GAMES) return;
+    if (gameBoxarts[gi].id == 0) {
+        GetBoxart(gi);
+        if (gameBoxarts[gi].id == 0) return;
+    }
+    coverRevealPend[gi] = 1;
+    coverRevealFlip[gi] = 0;
+    coverRevealT[gi] = 0.0f;
+    if (CoverReveal_SlotVisible(gi)) CoverReveal_Start(gi);
+}
+
+/* A on an unrevealed (or still flipping) tile only starts/keeps the flip. */
+static int CoverReveal_OnConfirm(int idx)
+{
+    if (idx < 0 || idx >= MAX_GAMES) return 0;
+    if (!coverRevealPend[idx] && !coverRevealFlip[idx]) return 0;
+    if (coverRevealPend[idx] && !coverRevealFlip[idx]) CoverReveal_Start(idx);
+    return 1;
+}
+
+static void CoverReveal_ApplyScale(int idx, float *x, float *w)
+{
+    float t, sx, cx;
+    if (idx < 0 || idx >= MAX_GAMES || !coverRevealFlip[idx] || !x || !w) return;
+    t = coverRevealT[idx];
+    sx = (t < HIDEANIM_FLIP_SEC)
+        ? HideAnim_FlipScale(t)
+        : HideAnim_FlipScale(2.0f * HIDEANIM_FLIP_SEC - t);
+    cx = *x + *w * 0.5f;
+    *w *= sx;
+    *x = cx - *w * 0.5f;
+}
+
+static void CoverReveal_Update(float dt)
+{
+    int i, n = ActiveGameCount();
+    if (n > MAX_GAMES) n = MAX_GAMES;
+    for (i = 0; i < n; i++) {
+        if (!coverRevealFlip[i]) continue;
+        coverRevealT[i] += dt;
+        if (coverRevealT[i] >= 2.0f * HIDEANIM_FLIP_SEC) {
+            coverRevealPend[i] = 0;
+            coverRevealFlip[i] = 0;
+            coverRevealT[i] = 0.0f;
+        }
+    }
+}
+
 static void ScrapeMenu_Poll(void)
 {
+
     int code = 1;
     if (!scrapeBusy || scrapePhase == SCRAPE_IDLE) return;
     if (scrapeCancel) {
@@ -4517,8 +4634,13 @@ static void ScrapeMenu_Poll(void)
             } else {
                 Boxart_MissReset();
                 if (scrapeActive >= 0) {
+                    int gi = CoverReveal_GridIndex(scrapeActive);
+                    int wasNew = (gi >= 0 && gi < ActiveGameCount() && gi < MAX_GAMES
+                                  && GameIsLaunchable(&ActiveGames()[gi])
+                                  && gameBoxarts[gi].id == 0);
                     UnloadBoxart(scrapeActive);
                     GetBoxart(scrapeActive);
+                    if (wasNew) CoverReveal_Arm(gi);
                 }
             }
         } else {
@@ -5715,19 +5837,24 @@ static void DrawSlotImages(const GridLayout *layout, Texture2D *images, int numI
 
         float tile_scale = animScales[i] * othersScale;
         float ox, oy, draw_w, draw_h;
+        int showNew = CoverReveal_ShowNew(i);
+        Texture2D lay = showNew ? (Texture2D){ 0 } : images[i];
         CoverDestInSlot((Rectangle){ x, y, item.width, item.height },
-                        images[i], tile_scale, v_offset,
+                        lay, tile_scale, v_offset,
                         &ox, &oy, &draw_w, &draw_h);
+        CoverReveal_ApplyScale(i, &ox, &draw_w);
 
         if (slot.y + slot.height - v_offset > 0.0f
             && slot.y - v_offset < (float)screen_h) {
-            DrawTexturePro(images[i],
-                           (Rectangle){0, 0, (float)images[i].width, (float)images[i].height},
-                           (Rectangle){ox, oy, draw_w, draw_h},
-                           (Vector2){0, 0},
-                           0.0f,
-                           ColorTint(GameTint(i), othersTint));
-            DrawMissingCover(images[i], (Rectangle){ox, oy, draw_w, draw_h}, ColorTint(GameTint(i), othersTint),
+            if (!showNew) {
+                DrawTexturePro(images[i],
+                               (Rectangle){0, 0, (float)images[i].width, (float)images[i].height},
+                               (Rectangle){ox, oy, draw_w, draw_h},
+                               (Vector2){0, 0},
+                               0.0f,
+                               ColorTint(GameTint(i), othersTint));
+            }
+            DrawMissingCover(lay, (Rectangle){ox, oy, draw_w, draw_h}, ColorTint(GameTint(i), othersTint),
                              (i < ActiveGameCount()) ? &ActiveGames()[i] : NULL);
             if (Repo_Offer(Game_Repo(&ActiveGames()[i])))
                 Repo_BadgeDraw(slotFont, (Rectangle){ox, oy, draw_w, draw_h});
@@ -5762,18 +5889,22 @@ static void DrawSlotImages(const GridLayout *layout, Texture2D *images, int numI
 
         float scale = animScales[GameIdx];
         float draw_x, draw_y_scaled, scaled_w, scaled_h;
+        bool hideFlip = hideFlipPhase == HIDEFLIP_FLIP && GameIdx == hideFlipIdx;
+        bool hideFlipGone = hideFlip && !HideAnim_CoverVisible(hideFlipT);
+        int showNew = !hideFlip && CoverReveal_ShowNew(GameIdx);
+        Texture2D lay = showNew ? (Texture2D){ 0 } : images[GameIdx];
         CoverDestInSlot((Rectangle){ x, y, item.width, item.height },
-                        images[GameIdx], scale, v_offset,
+                        lay, scale, v_offset,
                         &draw_x, &draw_y_scaled, &scaled_w, &scaled_h);
         ClampTileToContent(&draw_x, &draw_y_scaled, scaled_w, scaled_h,
                            origin_x, content_w, screen_h, MOSAIC_CURSOR_PAD);
-        bool hideFlip = hideFlipPhase == HIDEFLIP_FLIP && GameIdx == hideFlipIdx;
-        bool hideFlipGone = hideFlip && !HideAnim_CoverVisible(hideFlipT);
         if (hideFlip && !hideFlipGone) {
             float sx = HideAnim_FlipScale(hideFlipT);
             float cx = draw_x + scaled_w * 0.5f;
             scaled_w *= sx;
             draw_x = cx - scaled_w * 0.5f;
+        } else if (!hideFlip) {
+            CoverReveal_ApplyScale(GameIdx, &draw_x, &scaled_w);
         }
         if (!hideFlipGone) {
 
@@ -5797,14 +5928,16 @@ static void DrawSlotImages(const GridLayout *layout, Texture2D *images, int numI
             }
         }
 
-        DrawTexturePro(images[GameIdx],
-                       (Rectangle){0, 0, (float)images[GameIdx].width,
-                                   (float)images[GameIdx].height},
-                       (Rectangle){draw_x, draw_y_scaled, scaled_w, scaled_h},
-                       (Vector2){0, 0},
-                       0.0f,
-                       GameTint(GameIdx));
-        DrawMissingCover(images[GameIdx], (Rectangle){draw_x, draw_y_scaled, scaled_w, scaled_h},
+        if (!showNew) {
+            DrawTexturePro(images[GameIdx],
+                           (Rectangle){0, 0, (float)images[GameIdx].width,
+                                       (float)images[GameIdx].height},
+                           (Rectangle){draw_x, draw_y_scaled, scaled_w, scaled_h},
+                           (Vector2){0, 0},
+                           0.0f,
+                           GameTint(GameIdx));
+        }
+        DrawMissingCover(lay, (Rectangle){draw_x, draw_y_scaled, scaled_w, scaled_h},
                          GameTint(GameIdx),
                          (GameIdx < ActiveGameCount()) ? &ActiveGames()[GameIdx] : NULL);
         if (Repo_Offer(Game_Repo(&ActiveGames()[GameIdx])))
@@ -5817,7 +5950,7 @@ static void DrawSlotImages(const GridLayout *layout, Texture2D *images, int numI
         unsigned char a = (unsigned char)(255 * (1.0f - pulse * 0.95f));
         Color line_color = {r, g, b, a};
 
-        if (!hideFlip) {
+        if (!hideFlip && !coverRevealFlip[GameIdx]) {
             if (gridLifted) {
                 /* Video: thin light edge on the lifted cover, no cursor pulse. */
                 DrawRectangleLinesEx(
@@ -6096,6 +6229,8 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
     static float scale[MAX_GAMES], metaW[MAX_GAMES], metaH[MAX_GAMES];
     static char keys[MAX_GAMES][COVER_KEY_MAX];
     static unsigned char used[MAX_GAMES];
+    static unsigned char pend[MAX_GAMES], flip[MAX_GAMES];
+    static float revT[MAX_GAMES];
     int oldN = coverSlotN, i;
     if (count < 0) count = 0;
     if (count > MAX_GAMES) count = MAX_GAMES;
@@ -6117,6 +6252,9 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
             metaW[i] = boxartMetaW[s];
             metaH[i] = boxartMetaH[s];
             memcpy(keys[i], coverSlotKey[s], sizeof keys[i]);
+            pend[i] = coverRevealPend[s];
+            flip[i] = coverRevealFlip[s];
+            revT[i] = coverRevealT[s];
             used[s] = 1;
         } else {
             art[i] = (Texture2D){ 0 };
@@ -6124,6 +6262,9 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
             metaW[i] = 0.0f;
             metaH[i] = 0.0f;
             memcpy(keys[i], newK[i], sizeof keys[i]);
+            pend[i] = 0;
+            flip[i] = 0;
+            revT[i] = 0.0f;
         }
     }
     for (i = 0; i < oldN; i++) {
@@ -6135,6 +6276,9 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
         boxartMetaW[i] = metaW[i];
         boxartMetaH[i] = metaH[i];
         memcpy(coverSlotKey[i], keys[i], sizeof coverSlotKey[i]);
+        coverRevealPend[i] = pend[i];
+        coverRevealFlip[i] = flip[i];
+        coverRevealT[i] = revT[i];
     }
     for (i = shown; i < count; i++) {   /* hidden covers are not kept on the GPU */
         if (gameBoxarts[i].id != 0) UnloadTexture(gameBoxarts[i]);
@@ -6145,6 +6289,9 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
         coverSlotKey[i][0] = '\0';
         boxartMetaW[i] = 0.0f;
         boxartMetaH[i] = 0.0f;
+        coverRevealPend[i] = 0;
+        coverRevealFlip[i] = 0;
+        coverRevealT[i] = 0.0f;
     }
     coverSlotN = count;
 }
@@ -9069,6 +9216,7 @@ int main(int argc, char **argv) {
         if (dt > 0.05f) dt = 0.05f;
         SystemRow_Update(dt);
         HideFlip_Update(dt);
+        CoverReveal_Update(dt);
         gameCount = ActiveGameCount();
         if (HideFlip_Active()) canNavigate = false;
         Pad_Update(dt);
@@ -9431,7 +9579,11 @@ int main(int argc, char **argv) {
 
                     if (!overlayConsumedConfirm && liveConfirm == 0
                         && (IsKeyPressed(KEY_ENTER) || gpConfirm)) {
-                        if (gameCount > 0 && GameIdx < gameCount) {
+                        if (gameCount > 0 && GameIdx < gameCount
+                            && CoverReveal_OnConfirm(GameIdx)) {
+                            /* First A on a scraped-but-unrevealed NEW tile
+                             * only plays the flip; the next A opens the game. */
+                        } else if (gameCount > 0 && GameIdx < gameCount) {
                             if (GameIsLaunchable(&ActiveGames()[GameIdx])) {
                                 Sfx_Play(SFX_CLICK);
                                 if (live.parked && !Live_IsSame(currentSystem, GameIdx)) {
