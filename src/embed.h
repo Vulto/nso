@@ -1364,7 +1364,7 @@ static void Embed_SlotsInput(bool gp)
         embed.slotSel++;
         Sfx_Play(SFX_NAVIGATE);
     }
-    if (!(IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_A) || Nso_PadConfirmPressed(0))) return;
+    if (!(IsKeyPressed(KEY_A) || Nso_PadConfirmPressed(0))) return;
     Sfx_Play(SFX_CLICK);
     if (!load) Embed_SaveSlot(embed.slotSel);
     else if (embed.slotTime[embed.slotSel]) { embed.loadSlot = embed.slotSel + 1; Embed_SetMenu(false); }
@@ -1440,8 +1440,8 @@ static void Embed_CrtInput(float dt, bool gp, bool end)
             while (embed.crtRepT <= 0.0f) { Embed_CrtStep(dir); embed.crtRepT += EMBED_CRT_REPEAT_SEC; }
         }
     }
-    /* Hold A / Enter: this slider back to inherit its default; on the last row, all of them */
-    bool down = IsKeyDown(KEY_ENTER) || IsKeyDown(KEY_A) || (gp && IsGamepadButtonDown(0, NSO_BTN_A));
+    /* Hold A: this slider back to inherit its default; on the last row, all of them */
+    bool down = IsKeyDown(KEY_A) || (gp && IsGamepadButtonDown(0, NSO_BTN_A));
     if (!down) { embed.crtHold = 0.0f; embed.crtHoldDone = false; }
     else if (!embed.crtHoldDone) {
         embed.crtHold += dt;
@@ -1541,7 +1541,7 @@ bool Embed_Update(float dt)
         }
         bool slots = embed.menuSel == EMBED_MENU_LOAD || embed.menuSel == EMBED_MENU_SAVE;
         bool right = IsKeyPressed(KEY_RIGHT) || (gp && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) || embed.navX > 0;
-        bool ok = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_A) || Nso_PadConfirmPressed(0);
+        bool ok = IsKeyPressed(KEY_A) || Nso_PadConfirmPressed(0);
         if (embed.menuSel == EMBED_MENU_CRT && (ok || right)) {
             Embed_CrtOpenScreen();
         } else if (slots && Embed_MenuItemAvailable(embed.menuSel) && (ok || right)) {

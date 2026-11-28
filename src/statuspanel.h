@@ -234,7 +234,7 @@ static void Status_CycleTab(void) {
 static void Status_HandleInput(bool gpUp, bool gpDown, bool gpBack,
                                bool gpConfirm, bool gpLeft, bool gpRight) {
     bool back = IsKeyPressed(KEY_B) || gpBack;
-    bool ok = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_A) || gpConfirm;
+    bool ok = IsKeyPressed(KEY_A) || gpConfirm;
     bool up = IsKeyPressed(KEY_UP) || IsKeyPressedRepeat(KEY_UP) || gpUp;
     bool down = IsKeyPressed(KEY_DOWN) || IsKeyPressedRepeat(KEY_DOWN) || gpDown;
     bool left = IsKeyPressed(KEY_LEFT) || gpLeft;

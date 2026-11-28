@@ -319,10 +319,10 @@ static void PadUi_ExitTick(void) {
     padRing = fmaxf(0.0f, padRing - dt * 4.0f);   /* smoothly resets on release */
 }
 
-/* Is A held: NSO's confirm (Enter, the A key, the pad's A) or the control mapped to the NES A. */
+/* Is A held: NSO's confirm (the A key, the pad's A) or the control mapped to the NES A. */
 static bool PadUi_ADown(void) {
     const PadBind *b = &PADCUR.b[padSys->btnA];
-    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_ENTER) || (b->key && IsKeyDown(b->key))) return true;
+    if (IsKeyDown(KEY_A) || (b->key && IsKeyDown(b->key))) return true;
     if (IsGamepadAvailable(0) && (IsGamepadButtonDown(0, NSO_BTN_A) || (b->pad >= 0 && IsGamepadButtonDown(0, b->pad)))) return true;
     return b->jsKind != PAD_JS_NONE && JsPad_Down(b->jsKind, b->jsIdx);
 }
@@ -1288,7 +1288,7 @@ static void PadUi_Prepare(void) {
     if (padOpen && padListen) padLit[padStep] = ((int)(GetTime() * PADUI_BLINK_HZ * 2.0) & 1) == 0;   /* blinks */
     else for (int i = 0; i < padSys->count; i++) padLit[i] = padOpen && PadUi_Lit(i);
     /* Only a button's own bindings light it. The controls that hold to remap / go back (the pad's A / B,
-     * Enter, the A / B keys) are NSO's, not the game's: with a remapped pad they are other buttons' controls. */
+     * the A / B keys) are NSO's, not the game's: with a remapped pad they are other buttons' controls. */
     for (int i = 0; i < PAD_MAX_BTN; i++) if (padLit[i]) key |= 1u << i;
     key |= (unsigned)(padSys == &PADSYS_GC ? 3 : padSys == &PADSYS_N64 ? 2 : snes ? 1 : 0) << 20;
     W = (int)ceilf(bw) + 2 * (int)PADUI_MARGIN;

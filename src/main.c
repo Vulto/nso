@@ -1891,7 +1891,7 @@ static void Live_ConfirmInput(bool gpUp, bool gpDown, bool gpConfirm, bool gpBac
         Sfx_Play(SFX_CLICK);
         return;
     }
-    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_A) || gpConfirm) {
+    if (IsKeyPressed(KEY_A) || gpConfirm) {
         Sfx_Play(SFX_CLICK);
         if (liveConfirmSel == 0) {
             /* Yes: play the same opening animation; the parked game is closed
@@ -6197,7 +6197,7 @@ static void UpdateSidebarWidth(void) {
 static void Sidebar_HandleInput(bool gpUp, bool gpDown, bool gpLeft, bool gpRight,
                                 bool gpConfirm, bool gpBack) {
     bool up = IsKeyPressed(KEY_UP) || gpUp, down = IsKeyPressed(KEY_DOWN) || gpDown;
-    bool ok = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_A) || gpConfirm;
+    bool ok = IsKeyPressed(KEY_A) || gpConfirm;
     bool back = IsKeyPressed(KEY_B) || gpBack;
     if (PadUi_SwallowBack()) back = false;
     if (gsOpen && sidebarPanelFocus) {   /* Select games owns the panel (and its runs) */
@@ -6681,7 +6681,7 @@ static void Details_HandleInput(bool gpConfirm, bool gpBack,
     }
     if (GameIdx >= ActiveGameCount()) return;
     const GameEntry *g = &ActiveGames()[GameIdx];
-    bool confirm = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_A) || gpConfirm;
+    bool confirm = IsKeyPressed(KEY_A) || gpConfirm;
     int repo = Details_Repo(g);
     bool hasVer = Version_CountAt(currentSystem, g->title) > 1;
     bool hasInst = Repo_Offer(repo);
@@ -9517,7 +9517,7 @@ int main(int argc, char **argv) {
                     if (powerDialogOpen) {
                         bool up = IsKeyPressed(KEY_UP) || gpUp;
                         bool down = IsKeyPressed(KEY_DOWN) || gpDown;
-                        bool ok = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_A) || gpConfirm;
+                        bool ok = IsKeyPressed(KEY_A) || gpConfirm;
                         bool back = IsKeyPressed(KEY_B) || gpBack;
                         if (up && powerDialogRow > 0) { powerDialogRow--; Sfx_Play(SFX_PLUCK); }
                         if (down && powerDialogRow < 2) { powerDialogRow++; Sfx_Play(SFX_PLUCK); }
@@ -9558,8 +9558,8 @@ int main(int argc, char **argv) {
                     }
 
                     if (canNavigate && !overlayConsumedConfirm) {
-                        bool ok = IsKeyPressed(KEY_ENTER) || gpConfirm;
-                        bool okBar = ok || IsKeyPressed(KEY_A);
+                        bool ok = IsKeyPressed(KEY_A) || gpConfirm;
+                        bool okBar = ok;
                         if (menuBarFocus == 0 && okBar) {
                             if (Update_Install()) Sfx_Play(SFX_CLICK);   /* no update: does nothing */
                         } else if (menuBarFocus == 1 && okBar) {
@@ -9630,7 +9630,7 @@ int main(int argc, char **argv) {
                             gridLiftMoved = false;
                             break;
                         }
-                        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_A) || gpConfirm) {
+                        if (IsKeyPressed(KEY_A) || gpConfirm) {
                             gridLifted = false;
                             if (gridLiftMoved) { Order_SaveActive(); SortPanel_SetCustom(); }
                             gridLiftMoved = false;
@@ -9681,7 +9681,7 @@ int main(int argc, char **argv) {
                     }
 
                     if (!overlayConsumedConfirm && liveConfirm == 0
-                        && (IsKeyPressed(KEY_ENTER) || gpConfirm)) {
+                        && (IsKeyPressed(KEY_A) || gpConfirm)) {
                         if (gameCount > 0 && GameIdx < gameCount
                             && CoverReveal_OnConfirm(GameIdx)) {
                             /* First A on a scraped-but-unrevealed NEW tile

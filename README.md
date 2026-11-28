@@ -156,7 +156,7 @@ needed.
 | Action | Keyboard | Gamepad (Nintendo layout) |
 | --- | --- | --- |
 | Move | Arrow keys | D-pad / stick |
-| Confirm / start game | Enter | A (right face) or Start |
+| Confirm / start game | A | A (right face) or Start |
 | Back | B (or Backspace) | B (bottom face) |
 | Move a game (hold to sort, arrows move it) | Y (hold) | Y |
 | Game details panel | X | X |
@@ -193,7 +193,7 @@ Selection. Embedded games keep their module menu and suspend-point support.
 
 To Game Selection leaves the game paused in the background (one game at a
 time). Starting it again resumes it where it was.
-Starting a different game first asks "Close <game>?": Yes (A / Enter) closes
+Starting a different game first asks "Close <game>?": Yes (A) closes
 the paused game and starts the new one, No (B / Backspace) goes back to the
 grid. Quitting NSO closes the paused game too.
 
