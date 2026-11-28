@@ -534,6 +534,52 @@ int main(void)
         }
     }
 
+    {   /* Live/folder "Battle Tank" has no preferred cover; the catalog
+         * title "Garry Kitchen's Battletank" finds the official USA art
+         * without loosening suffix rules (Battletoads still stays exact). */
+        const char *tank[] = {
+            "Garry Kitchen's Battletank (USA).png",
+            "Garry Kitchen's Battle Tank (1990-09)(Absolute Entertainment)(US).png",
+            "Battle Tank 2000 (200x)(NevOuS)[h][Joust].png",
+        };
+        const char *got;
+        const char *cands[8];
+        int cn;
+        expect_loose("Battle Tank", tank, 3,
+                     "Garry Kitchen's Battle Tank (1990-09)(Absolute Entertainment)(US).png");
+        got = Scrape_MatchLooseCatalog("Battle Tank", "Garry Kitchen's Battletank",
+                                       tank, 3);
+        if (!got || strcmp(got, "Garry Kitchen's Battletank (USA).png") != 0) {
+            fprintf(stderr, "catalog Battle Tank -> %s\n", got ? got : "(null)");
+            fails++;
+        }
+        cn = Scrape_CollectMatchesCatalog("Battle Tank", "Garry Kitchen's Battletank",
+                                          tank, 3, cands, 8);
+        if (cn < 1 || !cands[0]
+            || strcmp(cands[0], "Garry Kitchen's Battletank (USA).png") != 0) {
+            fprintf(stderr, "catalog Battle Tank collect %d %s\n",
+                    cn, (cn > 0 && cands[0]) ? cands[0] : "(null)");
+            fails++;
+        }
+        {
+            const char *both[] = {
+                "Battletoads (USA).png",
+                "Battletoads & Double Dragon (USA).png",
+            };
+            const char *onlyLong[] = { "Battletoads & Double Dragon (USA).png" };
+            got = Scrape_MatchLooseCatalog("Battletoads", "Battletoads", both, 2);
+            if (!got || strcmp(got, "Battletoads (USA).png") != 0) {
+                fprintf(stderr, "catalog Battletoads -> %s\n", got ? got : "(null)");
+                fails++;
+            }
+            got = Scrape_MatchLooseCatalog("Battletoads", "Battletoads", onlyLong, 1);
+            if (got) {
+                fprintf(stderr, "catalog Battletoads matched %s\n", got);
+                fails++;
+            }
+        }
+    }
+
     {
         int w, h;
         unsigned char png[24] = {

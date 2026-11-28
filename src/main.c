@@ -4033,6 +4033,8 @@ static int ScrapeMenu_NesBestIndex(const char **cands, int cn)
     return best;
 }
 
+static const char *ScrapeMenu_CatalogTitle(const GameEntry *g);
+
 static void ScrapeMenu_Advance(void)
 {
     int count = scrapeListCount > 0 ? scrapeListCount : ActiveGameTotal();   /* hidden titles get their covers too */
@@ -4049,6 +4051,7 @@ static void ScrapeMenu_Advance(void)
         const char *title;
         const char *rel;
         const char *alias = NULL;
+        const char *catalog = NULL;
         int present;
         enum { SCRAPE_SCAN_BURST = 8 };
 
@@ -4060,6 +4063,7 @@ static void ScrapeMenu_Advance(void)
             GameEntry *game = &games[scrapeGame];
             title = game->title ? game->title : "";
             rel = game->boxartPath;
+            catalog = ScrapeMenu_CatalogTitle(game);
             if (!rel || rel[0] == '\0'
                 || (scrapeOnlyOn && (scrapeGame >= MAX_GAMES || !scrapeOnly[scrapeGame]))) {
                 scrapeGame++;
@@ -4096,9 +4100,9 @@ static void ScrapeMenu_Advance(void)
             file = NULL;
         }
         if (!file) {
-            file = Scrape_MatchLoose(title, (const char **)scrapeNames, scrapeNameCount);
+            file = Scrape_MatchLooseCatalog(title, catalog, (const char **)scrapeNames, scrapeNameCount);
             if (!file && alias)
-                file = Scrape_MatchLoose(alias, (const char **)scrapeNames, scrapeNameCount);
+                file = Scrape_MatchLooseCatalog(alias, catalog, (const char **)scrapeNames, scrapeNameCount);
         }
         /* Same-game region/revision box arts: pause for a choice when there
          * are two or more. An exact filename from Select games is already a
@@ -4111,11 +4115,11 @@ static void ScrapeMenu_Advance(void)
             const char *q = title;
             int nes = ScrapeMenu_IsNes();
             int cap = nes ? NES_ART_CAND_MAX : SCRAPE_CHOICE_MAX;
-            int cn = Scrape_CollectMatches(q, (const char **)scrapeNames,
+            int cn = Scrape_CollectMatchesCatalog(q, catalog, (const char **)scrapeNames,
                                            scrapeNameCount, cands, cap);
             if (cn <= 0 && alias) {
                 q = alias;
-                cn = Scrape_CollectMatches(q, (const char **)scrapeNames,
+                cn = Scrape_CollectMatchesCatalog(q, catalog, (const char **)scrapeNames,
                                            scrapeNameCount, cands, cap);
             }
             {
@@ -6400,6 +6404,20 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
 
 /* At startup, before any cover is loaded: apply each system's saved order. */
 #include "version_ui.h"
+
+static const char *ScrapeMenu_CatalogTitle(const GameEntry *g)
+{
+    int s = currentSystem, i;
+    if (scrapeId[0]) {
+        for (i = 0; i < SYSTEM_COUNT; i++)
+            if (systems[i].platform && systems[i].platform->id
+                && strcmp(systems[i].platform->id, scrapeId) == 0) {
+                s = i;
+                break;
+            }
+    }
+    return Version_CatalogTitle(s, g);
+}
 
 static void Cover_Replace(int gameIdx)
 {

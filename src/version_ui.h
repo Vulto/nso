@@ -195,6 +195,25 @@ static const GameEntry *Version_BestCatalog(int sys, const char *name)
     return best;
 }
 
+/* Catalog title for a live/folder game, looked up by ROM basename
+ * ("Battle Tank (U).nes" -> "Garry Kitchen's Battletank"). */
+static const char *Version_CatalogTitle(int sys, const GameEntry *g)
+{
+    int n, i;
+    char want[256], have[256];
+    if (sys < 0 || sys >= SYSTEM_COUNT || !g || !verOrigin[sys]) return NULL;
+    n = verOriginN[sys] ? *verOriginN[sys] : 0;
+    Version_FileName(g->rom ? g->rom : "", want, sizeof(want));
+    if (!want[0]) return NULL;
+    for (i = 0; i < n; i++) {
+        const GameEntry *e = &verOrigin[sys][i];
+        if (!e->title || !e->title[0] || !e->rom || !e->rom[0]) continue;
+        Version_FileName(e->rom, have, sizeof(have));
+        if (have[0] && strcmp(want, have) == 0) return e->title;
+    }
+    return NULL;
+}
+
 static void Version_ApplyCatalog(int sys)
 {
     for (int i = 0; i < verRawN[sys]; i++) {

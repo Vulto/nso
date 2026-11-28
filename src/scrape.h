@@ -14,6 +14,13 @@ const char *Scrape_MatchLoose(const char *title, const char **names, int count);
  * or revisions). 0 if nothing matches; 1 means there is no choice to make. */
 int Scrape_CollectMatches(const char *title, const char **names, int count,
                           const char **out, int maxOut);
+/* If the live/folder title has no preferred (No-Intro) cover, try catalog
+ * with the same match rules. catalog may be NULL. */
+const char *Scrape_MatchLooseCatalog(const char *title, const char *catalog,
+                                     const char **names, int count);
+int Scrape_CollectMatchesCatalog(const char *title, const char *catalog,
+                                 const char **names, int count,
+                                 const char **out, int maxOut);
 int Scrape_ParseIndex(const char *json, char ***outNames, int *outCount);
 int Scrape_DatUrl(char *dst, size_t n, const char *field, const char *playlist);
 int Scrape_ParseDat(const char *text, const char *field, char ***outNames, int **outVals, int *outCount);
@@ -850,6 +857,41 @@ static void Scrape_CoreStem(const char *file, char *dst, size_t n)
     }
     Scrape_Normalize(norm, sizeof(norm), stem);
     snprintf(dst, n, "%s", norm);
+}
+
+/* Preferred covers are No-Intro names with a region tag, not dated dumps. */
+static int Scrape_Acceptable(const char *file)
+{
+    return file && Scrape_NameQuality(file) > 0;
+}
+
+/* Use catalog when the live title has no acceptable match. */
+static const char *Scrape_QueryCatalog(const char *title, const char *catalog,
+                                       const char **names, int count)
+{
+    const char *live = Scrape_MatchLoose(title, names, count);
+    if (Scrape_Acceptable(live)) return title;
+    if (catalog && catalog[0] && (!title || strcmp(catalog, title) != 0)) {
+        const char *cat = Scrape_MatchLoose(catalog, names, count);
+        if (Scrape_Acceptable(cat) || (cat && !live))
+            return catalog;
+    }
+    return title;
+}
+
+const char *Scrape_MatchLooseCatalog(const char *title, const char *catalog,
+                                     const char **names, int count)
+{
+    return Scrape_MatchLoose(Scrape_QueryCatalog(title, catalog, names, count),
+                             names, count);
+}
+
+int Scrape_CollectMatchesCatalog(const char *title, const char *catalog,
+                                 const char **names, int count,
+                                 const char **out, int maxOut)
+{
+    return Scrape_CollectMatches(Scrape_QueryCatalog(title, catalog, names, count),
+                                 names, count, out, maxOut);
 }
 
 int Scrape_CollectMatches(const char *title, const char **names, int count,
