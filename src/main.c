@@ -40,6 +40,8 @@
 #include "repos.h"
 #define COVERS_IMPLEMENTATION
 #include "covers.h"
+#define COVERREVEAL_IMPLEMENTATION
+#include "coverreveal.h"
 #include <time.h>
 
 #define NSO_IMPLEMENTATION
@@ -126,14 +128,14 @@ static bool favOn[sizeof(systems) / sizeof(systems[0])];
 static char *favText[sizeof(systems) / sizeof(systems[0])];
 static bool showHidden[sizeof(systems) / sizeof(systems[0])];
 static char *hiddenText[sizeof(systems) / sizeof(systems[0])];
+static char *coverRevealText[sizeof(systems) / sizeof(systems[0])];
 static void Hide_Toggle(void);
 static void Hide_Resync(bool live);
 
 static Texture2D gameBoxarts[MAX_GAMES];
 /* Scraped cover not yet shown: the tile stays the red NEW placeholder
- * until the hide-game flip reveals it (A starts the flip, or it starts
- * itself if the tile is on-screen when the scrape finishes). */
-static unsigned char coverRevealPend[MAX_GAMES];
+ * until A plays the hide-game flip. Unrevealed keys live in
+ * coverRevealText (saved per system); these arrays are the in-flight flip. */
 static unsigned char coverRevealFlip[MAX_GAMES];
 static float coverRevealT[MAX_GAMES];
 /* Cached even after the GPU texture is unloaded, so the mosaic does not jump. */
@@ -836,7 +838,6 @@ void UnloadAllBoxarts(void) {
         coverSlotKey[i][0] = '\0';
         boxartMetaW[i] = 0.0f;
         boxartMetaH[i] = 0.0f;
-        coverRevealPend[i] = 0;
         coverRevealFlip[i] = 0;
         coverRevealT[i] = 0.0f;
     }
@@ -4436,82 +4437,172 @@ static void ScrapeMenu_Cancel(void)
     Msg_Set(&scrapeMsg, S_SCRAPE_CANCELLED, 0, NULL);
 }
 
+static void CoverReveal_Path(int sys, char *dst, size_t n)
+{
+    const char *id = (sys >= 0 && sys < SYSTEM_COUNT && systems[sys].platform)
+        ? systems[sys].platform->id : "sys";
+    snprintf(dst, n, "%s/config/unrevealed-%s.txt", GetBaseDirectory(), id);
+}
+
+static void CoverReveal_SetText(int sys, const char *text)
+{
+    if (sys < 0 || sys >= SYSTEM_COUNT) return;
+    free(coverRevealText[sys]);
+    coverRevealText[sys] = NULL;
+    if (text && text[0]) {
+        size_t n = strlen(text) + 1;
+        coverRevealText[sys] = malloc(n);
+        if (coverRevealText[sys]) memcpy(coverRevealText[sys], text, n);
+    }
+}
+
+static const char *CoverReveal_TextOf(int sys)
+{
+    if (sys < 0 || sys >= SYSTEM_COUNT) return "";
+    return coverRevealText[sys] ? coverRevealText[sys] : "";
+}
+
+static void CoverReveal_Save(int sys)
+{
+    char dir[2048], path[2112];
+    const char *text;
+    if (sys < 0 || sys >= SYSTEM_COUNT) return;
+    snprintf(dir, sizeof(dir), "%s/config", GetBaseDirectory());
+    MakeDirectory(dir);
+    CoverReveal_Path(sys, path, sizeof(path));
+    text = CoverReveal_TextOf(sys);
+    if (!text[0]) {
+        if (FileExists(path)) remove(path);
+        return;
+    }
+    if (!SaveFileText(path, text)) fprintf(stderr, "NSO: cannot save %s\n", path);
+}
+
+static void CoverReveal_LoadAll(void)
+{
+    int s;
+    for (s = 0; s < SYSTEM_COUNT; s++) {
+        char path[2112];
+        char *text;
+        CoverReveal_Path(s, path, sizeof(path));
+        if (!FileExists(path)) continue;
+        text = LoadFileText(path);
+        if (!text) continue;
+        CoverReveal_SetText(s, text);
+        UnloadFileText(text);
+    }
+}
+
+static int CoverReveal_Sys(void)
+{
+    int s;
+    if (scrapeId[0]) {
+        for (s = 0; s < SYSTEM_COUNT; s++)
+            if (systems[s].platform && systems[s].platform->id
+                && strcmp(systems[s].platform->id, scrapeId) == 0)
+                return s;
+    }
+    return currentSystem;
+}
+
+static void CoverReveal_KeyOf(const GameEntry *g, char *dst, size_t n)
+{
+    Covers_Key(g ? g->title : NULL, g ? g->boxartPath : NULL, g ? g->rom : NULL,
+               dst, n);
+}
+
+static int CoverReveal_IsKey(int idx)
+{
+    char key[COVER_KEY_MAX];
+    if (idx < 0 || idx >= MAX_GAMES || idx >= ActiveGameCount()) return 0;
+    CoverReveal_KeyOf(&ActiveGames()[idx], key, sizeof(key));
+    return CoverReveal_Has(CoverReveal_TextOf(currentSystem), key);
+}
+
+static int CoverReveal_Commit(int sys, const char *key, int want)
+{
+    static char buf[MAX_GAMES * 512];
+    if (!key || !key[0] || sys < 0 || sys >= SYSTEM_COUNT) return 0;
+    if (CoverReveal_Write(CoverReveal_TextOf(sys), key, want, buf, sizeof(buf)) != 0) {
+        fprintf(stderr, "NSO: unrevealed list too long, not saved\n");
+        return 0;
+    }
+    CoverReveal_SetText(sys, buf);
+    CoverReveal_Save(sys);
+    return 1;
+}
+
 /* Show the NEW face while a scraped cover is still unrevealed, including
  * the first half of the flip (scale 1→0 with HideAnim_FlipScale). */
 static int CoverReveal_ShowNew(int idx)
 {
-    if (idx < 0 || idx >= MAX_GAMES || !coverRevealPend[idx]) return 0;
+    if (idx < 0 || idx >= MAX_GAMES || !CoverReveal_IsKey(idx)) return 0;
     if (!coverRevealFlip[idx]) return 1;
     return coverRevealT[idx] < HIDEANIM_FLIP_SEC;
 }
 
 static void CoverReveal_Start(int idx)
 {
-    if (idx < 0 || idx >= MAX_GAMES || !coverRevealPend[idx]) return;
+    if (idx < 0 || idx >= MAX_GAMES || !CoverReveal_IsKey(idx)) return;
     if (coverRevealFlip[idx]) return;
     coverRevealFlip[idx] = 1;
     coverRevealT[idx] = 0.0f;
     Sfx_Play(SFX_PLUCK);
 }
 
-static int CoverReveal_SlotVisible(int idx)
-{
-    GridLayout g;
-    Rectangle slot;
-    if (currentState != MOSAIC) return 0;
-    if (idx < 0 || idx >= ActiveGameCount() || idx >= MAX_GAMES) return 0;
-    g = GetGridLayout();
-    if (g.rowCount < 1) return 0;
-    slot = g.slots[idx];
-    return slot.y + slot.height - viewportY > 0.0f
-        && slot.y - viewportY < (float)g.screenH;
-}
-
 static int CoverReveal_GridIndex(int scrapeIdx)
 {
-    int n, i;
+    int n, i, total;
     if (scrapeIdx < 0) return -1;
     n = ActiveGameCount();
+    total = ActiveGameTotal();
     if (n > MAX_GAMES) n = MAX_GAMES;
+    if (total > MAX_GAMES) total = MAX_GAMES;
     if (scrapeListCount > 0) {
         const char *title = (scrapeIdx < scrapeListCount) ? scrapeListTitle[scrapeIdx] : NULL;
         const char *rel = (scrapeIdx < scrapeListCount) ? scrapeListDest[scrapeIdx] : NULL;
         if (title && title[0]) {
-            for (i = 0; i < n; i++) {
+            for (i = 0; i < total; i++) {
                 const GameEntry *g = &ActiveGames()[i];
                 if (g->title && strcmp(g->title, title) == 0) return i;
             }
         }
         if (rel && rel[0]) {
-            for (i = 0; i < n; i++) {
+            for (i = 0; i < total; i++) {
                 const GameEntry *g = &ActiveGames()[i];
                 if (g->boxartPath && strcmp(g->boxartPath, rel) == 0) return i;
             }
         }
         return -1;
     }
-    return (scrapeIdx < n) ? scrapeIdx : -1;
+    return (scrapeIdx < total) ? scrapeIdx : -1;
 }
 
+/* Mark as unrevealed and persist. Do not start the flip; A does that.
+ * The cover may already be on disk or still loading — the placeholder
+ * is drawn from this list, not from whether a texture exists. */
 static void CoverReveal_Arm(int gi)
 {
-    if (gi < 0 || gi >= ActiveGameCount() || gi >= MAX_GAMES) return;
-    if (gameBoxarts[gi].id == 0) {
-        GetBoxart(gi);
-        if (gameBoxarts[gi].id == 0) return;
-    }
-    coverRevealPend[gi] = 1;
+    char key[COVER_KEY_MAX];
+    int sys, total;
+    const GameEntry *g;
+    if (gi < 0 || gi >= MAX_GAMES) return;
+    total = ActiveGameTotal();
+    if (gi >= total) return;
+    g = &ActiveGames()[gi];
+    CoverReveal_KeyOf(g, key, sizeof(key));
+    sys = CoverReveal_Sys();
+    CoverReveal_Commit(sys, key, 1);
     coverRevealFlip[gi] = 0;
     coverRevealT[gi] = 0.0f;
-    if (CoverReveal_SlotVisible(gi)) CoverReveal_Start(gi);
 }
 
 /* A on an unrevealed (or still flipping) tile only starts/keeps the flip. */
 static int CoverReveal_OnConfirm(int idx)
 {
     if (idx < 0 || idx >= MAX_GAMES) return 0;
-    if (!coverRevealPend[idx] && !coverRevealFlip[idx]) return 0;
-    if (coverRevealPend[idx] && !coverRevealFlip[idx]) CoverReveal_Start(idx);
+    if (!CoverReveal_IsKey(idx) && !coverRevealFlip[idx]) return 0;
+    if (CoverReveal_IsKey(idx) && !coverRevealFlip[idx]) CoverReveal_Start(idx);
     return 1;
 }
 
@@ -4528,6 +4619,18 @@ static void CoverReveal_ApplyScale(int idx, float *x, float *w)
     *x = cx - *w * 0.5f;
 }
 
+static void CoverReveal_Finish(int idx)
+{
+    char key[COVER_KEY_MAX];
+    if (idx < 0 || idx >= MAX_GAMES) return;
+    if (idx < ActiveGameCount()) {
+        CoverReveal_KeyOf(&ActiveGames()[idx], key, sizeof(key));
+        CoverReveal_Commit(currentSystem, key, 0);
+    }
+    coverRevealFlip[idx] = 0;
+    coverRevealT[idx] = 0.0f;
+}
+
 static void CoverReveal_Update(float dt)
 {
     int i, n = ActiveGameCount();
@@ -4535,11 +4638,8 @@ static void CoverReveal_Update(float dt)
     for (i = 0; i < n; i++) {
         if (!coverRevealFlip[i]) continue;
         coverRevealT[i] += dt;
-        if (coverRevealT[i] >= 2.0f * HIDEANIM_FLIP_SEC) {
-            coverRevealPend[i] = 0;
-            coverRevealFlip[i] = 0;
-            coverRevealT[i] = 0.0f;
-        }
+        if (coverRevealT[i] >= 2.0f * HIDEANIM_FLIP_SEC)
+            CoverReveal_Finish(i);
     }
 }
 
@@ -4635,11 +4735,17 @@ static void ScrapeMenu_Poll(void)
                 Boxart_MissReset();
                 if (scrapeActive >= 0) {
                     int gi = CoverReveal_GridIndex(scrapeActive);
-                    int wasNew = (gi >= 0 && gi < ActiveGameCount() && gi < MAX_GAMES
-                                  && GameIsLaunchable(&ActiveGames()[gi])
-                                  && gameBoxarts[gi].id == 0);
+                    int wasNew = 0;
+                    if (gi >= 0 && gi < MAX_GAMES && gi < ActiveGameTotal()) {
+                        const GameEntry *g = &ActiveGames()[gi];
+                        wasNew = GameIsLaunchable(g)
+                            && (gameBoxarts[gi].id == 0 || CoverReveal_IsKey(gi)
+                                || CoverReveal_ShowNew(gi));
+                    }
                     UnloadBoxart(scrapeActive);
                     GetBoxart(scrapeActive);
+                    if (gi >= 0 && gi < ActiveGameCount() && gi != scrapeActive)
+                        GetBoxart(gi);
                     if (wasNew) CoverReveal_Arm(gi);
                 }
             }
@@ -6229,7 +6335,7 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
     static float scale[MAX_GAMES], metaW[MAX_GAMES], metaH[MAX_GAMES];
     static char keys[MAX_GAMES][COVER_KEY_MAX];
     static unsigned char used[MAX_GAMES];
-    static unsigned char pend[MAX_GAMES], flip[MAX_GAMES];
+    static unsigned char flip[MAX_GAMES];
     static float revT[MAX_GAMES];
     int oldN = coverSlotN, i;
     if (count < 0) count = 0;
@@ -6252,7 +6358,6 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
             metaW[i] = boxartMetaW[s];
             metaH[i] = boxartMetaH[s];
             memcpy(keys[i], coverSlotKey[s], sizeof keys[i]);
-            pend[i] = coverRevealPend[s];
             flip[i] = coverRevealFlip[s];
             revT[i] = coverRevealT[s];
             used[s] = 1;
@@ -6262,7 +6367,6 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
             metaW[i] = 0.0f;
             metaH[i] = 0.0f;
             memcpy(keys[i], newK[i], sizeof keys[i]);
-            pend[i] = 0;
             flip[i] = 0;
             revT[i] = 0.0f;
         }
@@ -6276,7 +6380,6 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
         boxartMetaW[i] = metaW[i];
         boxartMetaH[i] = metaH[i];
         memcpy(coverSlotKey[i], keys[i], sizeof coverSlotKey[i]);
-        coverRevealPend[i] = pend[i];
         coverRevealFlip[i] = flip[i];
         coverRevealT[i] = revT[i];
     }
@@ -6289,7 +6392,6 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
         coverSlotKey[i][0] = '\0';
         boxartMetaW[i] = 0.0f;
         boxartMetaH[i] = 0.0f;
-        coverRevealPend[i] = 0;
         coverRevealFlip[i] = 0;
         coverRevealT[i] = 0.0f;
     }
@@ -8870,6 +8972,7 @@ int main(int argc, char **argv) {
     SysSettings_LoadAll();
     Pad_LoadMaps();
     Order_LoadAll();
+    CoverReveal_LoadAll();
     CoverSize_Start();
     SortPanel_LoadAll();
     Sfx_Init();

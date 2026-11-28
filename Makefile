@@ -134,6 +134,8 @@ check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 	./fav_test
 	$(CC) $(CFLAGS) -o covers_test src/covers_test.c
 	./covers_test
+	$(CC) $(CFLAGS) -o coverreveal_test src/coverreveal_test.c
+	./coverreveal_test
 	$(CC) $(CFLAGS) -o status_test src/status_test.c
 	./status_test
 	$(CC) $(CFLAGS) -o sysstatus_test src/sysstatus_test.c
@@ -159,7 +161,7 @@ check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 	$(CC) $(CFLAGS) -o version_scan_test src/version_scan_test.c
 	./version_scan_test
 
-check: src/gamesel_test.c src/gamesel.h tools/game_install.sh src/sneslist_test.c src/sneslist.h src/syslist.h assets/data/snes-titles.txt assets/data/gamecube-titles.txt assets/data/megadrive-titles.txt src/hide_test.c src/hide.h src/fav_test.c src/fav.h src/covers_test.c src/covers.h
+check: src/gamesel_test.c src/gamesel.h tools/game_install.sh src/sneslist_test.c src/sneslist.h src/syslist.h assets/data/snes-titles.txt assets/data/gamecube-titles.txt assets/data/megadrive-titles.txt src/hide_test.c src/hide.h src/fav_test.c src/fav.h src/covers_test.c src/covers.h src/coverreveal_test.c src/coverreveal.h
 check: src/crtparams_test.c src/crtparams.h src/status_test.c src/status.h src/sysstatus_test.c src/sysstatus.h src/enteranim_test.c src/enteranim.h src/rewindanim_test.c src/rewindanim.h src/hideanim_test.c src/hideanim.h
 
 # Tests, then build and open NSO on DISPLAY=:1 (a copy already open there is closed first).
@@ -170,7 +172,7 @@ test: check nso nso-norumble.so
 	DISPLAY=:1 setsid nohup ./nso >/dev/null 2>&1 </dev/null &
 
 clean:
-	rm -f nso nso.exe nso-norumble.so scrape_test update_test savestate_test repos_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test version_test version_scan_test sysstatus_test
+	rm -f nso nso.exe nso-norumble.so scrape_test update_test savestate_test repos_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test coverreveal_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test version_test version_scan_test sysstatus_test
 	rm -rf build-release dist/nso
 
 .PHONY: embed soh-nso windows test clean release
