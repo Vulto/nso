@@ -182,7 +182,12 @@ NSO. With no update the button does nothing. Source/dev builds never self-update
 In the status menu's **Emulated** tab, **Download all box arts** scrapes a
 cover for every detected ROM, and **Select games** lets you pick a subset
 (with a preview of the focused candidate). Covers come from the per-system
-[libretro-thumbnails](https://github.com/libretro-thumbnails) repos.
+[libretro-thumbnails](https://github.com/libretro-thumbnails) repos. A ROM is
+identified by its content (CRC32 for cartridges, the disc ID for GameCube
+ISO / CISO / RVZ) against the libretro-database No-Intro / Redump list, whose
+names are the thumbnail filenames; the title is matched only for ROMs the list
+does not know. That list is downloaded once per system and kept in
+`assets/cache/romid-<system>.txt`.
 
 In supported ports (the patched SNES games) F5 saves a state without leaving
 and F12 (or Home) saves and returns to NSO.

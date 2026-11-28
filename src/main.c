@@ -31,6 +31,8 @@
 #define GAMESEL_IMPLEMENTATION
 #include "gamesel.h"
 #include "sneslist.h"
+#define ROMID_IMPLEMENTATION
+#include "romid.h"
 
 #define SAVESTATE_IMPLEMENTATION
 #include "savestate.h"
@@ -1508,6 +1510,7 @@ typedef enum {
     SCRAPE_INDEX,
     SCRAPE_FILE,
     SCRAPE_DATES,   /* release year + month files, then done */
+    SCRAPE_ROMDB,   /* No-Intro / Redump DAT for ROM identification (once per system) */
     SCRAPE_SCAN,    /* walk the title list without a curl in flight */
     SCRAPE_CHOOSE,  /* 2+ box-art candidates: wait for the user to pick one */
 } ScrapePhase;
@@ -1547,6 +1550,13 @@ static char scrapeListAlias[SNESLIST_MAX][SNESLIST_NAME];
 static char scrapeListDest[SNESLIST_MAX][256];
 static char scrapeListFile[SNESLIST_MAX][SNESLIST_NAME]; /* exact Named_Boxarts filename */
 static int scrapeListCount = 0;
+/* ROM identification: DAT keys of scrapeDbId, per-game DAT name (0 = not yet
+ * hashed, 1 = not in the DAT, 2 = scrapeIdName), cover path for games with none. */
+static RomIdDb scrapeDb;
+static char scrapeDbId[32];
+static unsigned char scrapeIdState[MAX_GAMES];
+static char scrapeIdName[MAX_GAMES][200];
+static char scrapeDerived[MAX_GAMES][256];
 
 /* Settings-icon spin / highlight morph from sidebar width progress (rail→open maps to 0→1). */
 static float gearSpinAngle = 0.0f;
@@ -3905,6 +3915,90 @@ static void ScrapeMenu_Finish(void)
     scrapePart[0] = '\0';
 }
 
+static void Version_SetBoxart(int sys, GameEntry *g, const char *rel);
+
+/* Absolute path of a game's ROM file on disk; 0 when there is none. */
+static int ScrapeMenu_RomPath(const GameEntry *g, char *dst, size_t n)
+{
+    if (!g || !g->rom || !g->rom[0]) return 0;
+    snprintf(dst, n, "%s/%s", GetBaseDirectory(), g->rom);
+    if (FileExists(dst) && !DirectoryExists(dst)) return 1;
+    if (strncmp(g->rom, "repos/roms/", 11) == 0) {
+        snprintf(dst, n, "%s/%s/%s", GetBaseDirectory(), Gs_RomRoot(), g->rom + 11);
+        if (FileExists(dst) && !DirectoryExists(dst)) return 1;
+    }
+    return 0;
+}
+
+/* No-Intro / Redump name of the shown system's game gi, from its ROM content
+ * (hashed once per scrape). NULL when unknown. */
+static const char *ScrapeMenu_IdName(int gi)
+{
+    if (gi < 0 || gi >= MAX_GAMES || gi >= ActiveGameTotal() || scrapeDb.n <= 0
+        || strcmp(scrapeDbId, ActiveSystem()->platform->id) != 0)
+        return NULL;
+    if (scrapeIdState[gi] == 0) {
+        char rom[2400];
+        const char *id = NULL;
+        if (ScrapeMenu_RomPath(&ActiveGames()[gi], rom, sizeof(rom)))
+            id = RomId_Identify(&scrapeDb, scrapeDbId, rom);
+        scrapeIdState[gi] = id ? 2 : 1;
+        if (id) snprintf(scrapeIdName[gi], sizeof(scrapeIdName[gi]), "%s", id);
+    }
+    return scrapeIdState[gi] == 2 ? scrapeIdName[gi] : NULL;
+}
+
+static void ScrapeMenu_DbPath(char *dst, size_t n)
+{
+    snprintf(dst, n, "%s/romid-%s.txt", GetDataPath("assets/cache"), scrapeId);
+}
+
+/* The DAT is fetched once per system and kept as a compact key list in
+ * assets/cache. True = a download is running (SCRAPE_ROMDB). */
+static bool ScrapeMenu_StartDb(void)
+{
+    char path[2304], url[1024];
+    if (scrapeDb.n > 0 && strcmp(scrapeDbId, scrapeId) == 0) return false;
+    RomId_Free(&scrapeDb);
+    scrapeDbId[0] = '\0';
+    ScrapeMenu_DbPath(path, sizeof(path));
+    if (RomId_LoadCache(path, &scrapeDb) == 0) {
+        snprintf(scrapeDbId, sizeof(scrapeDbId), "%s", scrapeId);
+        return false;
+    }
+    if (RomId_DatUrl(url, sizeof(url), scrapeId) != 0) return false;
+    MakeDirectory(GetDataPath("assets"));
+    MakeDirectory(GetDataPath("assets/cache"));
+    snprintf(path + strlen(path), sizeof(path) - strlen(path), ".part");
+    if (!ScrapeMenu_SpawnCurl(url, path)) {
+        scrapePart[0] = '\0';
+        return false;
+    }
+    scrapePhase = SCRAPE_ROMDB;
+    Msg_Set(&scrapeMsg, S_SCRAPE_STEP_INDEX, 0, NULL);
+    return true;
+}
+
+static void ScrapeMenu_DbDone(int code)
+{
+    char *text = code == 0 ? LoadFileText(scrapePart) : NULL;
+    if (text) {
+        RomIdDb db;
+        char path[2304];
+        if (RomId_ParseDat(text, scrapeId, &db) == 0 && db.n > 0) {
+            ScrapeMenu_DbPath(path, sizeof(path));
+            if (RomId_SaveCache(&db, path) != 0) fprintf(stderr, "NSO: cannot save %s\n", path);
+            scrapeDb = db;
+            snprintf(scrapeDbId, sizeof(scrapeDbId), "%s", scrapeId);
+        } else {
+            RomId_Free(&db);
+        }
+        UnloadFileText(text);
+    }
+    if (scrapePart[0] != '\0') FileRemove(scrapePart);
+    scrapePart[0] = '\0';
+}
+
 /* Release year + month of the shown system's games that have no date yet,
  * from libretro-database's metadat (one curl, two files). False = nothing to do. */
 static bool ScrapeMenu_StartDates(void)
@@ -4052,7 +4146,7 @@ static void ScrapeMenu_Advance(void)
         const char *rel;
         const char *alias = NULL;
         const char *catalog = NULL;
-        int present;
+        int present, byId = 0;
         enum { SCRAPE_SCAN_BURST = 8 };
 
         if (scrapeListCount > 0) {
@@ -4064,10 +4158,23 @@ static void ScrapeMenu_Advance(void)
             title = game->title ? game->title : "";
             rel = game->boxartPath;
             catalog = ScrapeMenu_CatalogTitle(game);
-            if (!rel || rel[0] == '\0'
-                || (scrapeOnlyOn && (scrapeGame >= MAX_GAMES || !scrapeOnly[scrapeGame]))) {
+            if (scrapeOnlyOn && (scrapeGame >= MAX_GAMES || !scrapeOnly[scrapeGame])) {
                 scrapeGame++;
                 continue;
+            }
+            if (!rel || rel[0] == '\0') {
+                /* No cover path yet: a ROM on disk gets the slug path the
+                 * startup cover guess finds again. */
+                char rom[2400];
+                if (scrapeGame >= MAX_GAMES || !ScrapeMenu_RomPath(game, rom, sizeof(rom))) {
+                    scrapeGame++;
+                    continue;
+                }
+                RomId_DestPath(scrapeId, title, scrapeDerived[scrapeGame],
+                               sizeof(scrapeDerived[scrapeGame]));
+                if (scrapeDerived[scrapeGame][0])
+                    Version_SetBoxart(currentSystem, game, scrapeDerived[scrapeGame]);
+                rel = game->boxartPath;
             }
         }
 
@@ -4100,14 +4207,18 @@ static void ScrapeMenu_Advance(void)
             file = NULL;
         }
         if (!file) {
-            file = Scrape_MatchLooseCatalog(title, catalog, (const char **)scrapeNames, scrapeNameCount);
+            /* The ROM's DAT name is the box-art filename; title rules only
+             * for ROMs the DAT does not know. */
+            const char *idName = scrapeListCount > 0 ? NULL : ScrapeMenu_IdName(scrapeGame);
+            file = RomId_PickCover(idName, title, catalog, (const char **)scrapeNames,
+                                   scrapeNameCount, &byId);
             if (!file && alias)
                 file = Scrape_MatchLooseCatalog(alias, catalog, (const char **)scrapeNames, scrapeNameCount);
         }
         /* Same-game region/revision box arts: pause for a choice when there
-         * are two or more. An exact filename from Select games is already a
-         * pick, so it skips the picker. */
-        if (file && !(scrapeListCount > 0 && scrapeListFile[scrapeGame][0])) {
+         * are two or more. An exact filename from Select games or the ROM's
+         * own DAT name is already a pick, so it skips the picker. */
+        if (file && !byId && !(scrapeListCount > 0 && scrapeListFile[scrapeGame][0])) {
             /* NES collects more than the picker cap so dated/hack names
              * earlier in the index cannot hide a 512x731 official art. */
             enum { NES_ART_CAND_MAX = 256 };
@@ -4383,6 +4494,19 @@ static int ScrapeMenu_HandleChoice(int accept, int back, int prev, int next)
     return 1;
 }
 
+/* ROM DAT ready (or unavailable: name matching only): dates, then covers. */
+static void ScrapeMenu_AfterDb(void)
+{
+    if (ScrapeMenu_StartDates()) return;
+    if (scrapeIndexNext) {
+        ScrapeMenu_StartIndex();
+    } else {
+        scrapePhase = SCRAPE_IDLE;
+        scrapeBusy = false;
+        Msg_Set(&scrapeMsg, S_SCRAPE_DONE, 0, NULL);
+    }
+}
+
 static void ScrapeMenu_Start(int replace)
 {
     const char *playlist;
@@ -4410,8 +4534,12 @@ static void ScrapeMenu_Start(int replace)
         for (int i = 0; i < count; i++) {
             const char *rel = scrapeListCount > 0 ? scrapeListDest[i] : ActiveGames()[i].boxartPath;
             char path[2304];
-            if (!rel || rel[0] == '\0') continue;
             if (scrapeListCount == 0 && scrapeOnlyOn && (i >= MAX_GAMES || !scrapeOnly[i])) continue;
+            if (!rel || rel[0] == '\0') {
+                if (scrapeListCount == 0 && ScrapeMenu_RomPath(&ActiveGames()[i], path, sizeof(path)))
+                    need = 1;   /* a ROM with no cover path yet */
+                continue;
+            }
             if (strlen(rel) >= 1024) continue;
             snprintf(path, sizeof(path), "%s/%s", GetBaseDirectory(), rel);
             if (!FileExists(path) || !Scrape_LooksLikeImage(path)) need = 1;
@@ -4423,13 +4551,9 @@ static void ScrapeMenu_Start(int replace)
     scrapeCancel = false;
     scrapeBusy = true;
     scrapeIndexNext = replace || need;   /* dates first (own files), then the covers */
-    if (ScrapeMenu_StartDates()) return;
-    if (scrapeIndexNext) {
-        ScrapeMenu_StartIndex();
-    } else {
-        scrapeBusy = false;
-        Msg_Set(&scrapeMsg, S_SCRAPE_DONE, 0, NULL);
-    }
+    memset(scrapeIdState, 0, sizeof scrapeIdState);
+    if ((scrapeIndexNext || SortPanel_DatesMissing() > 0) && ScrapeMenu_StartDb()) return;
+    ScrapeMenu_AfterDb();
 }
 
 static void ScrapeMenu_Cancel(void)
@@ -4666,6 +4790,12 @@ static void ScrapeMenu_Poll(void)
         return;
     }
     if (!NsoProcOk(scrapeProc) || !NsoSpawnExited(&scrapeProc, &code)) return;
+
+    if (scrapePhase == SCRAPE_ROMDB) {
+        ScrapeMenu_DbDone(code);
+        ScrapeMenu_AfterDb();
+        return;
+    }
 
     if (scrapePhase == SCRAPE_INDEX) {
         int size = 0;
@@ -6403,6 +6533,7 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
 }
 
 /* At startup, before any cover is loaded: apply each system's saved order. */
+#include "catpick.h"
 #include "version_ui.h"
 
 static const char *ScrapeMenu_CatalogTitle(const GameEntry *g)

@@ -147,11 +147,7 @@ static int Version_GroupByTitle(int sys, const char *title);
 /* Native / embed port: keep its launcher; a folder ROM becomes another version. */
 static int Version_EntryIsPort(const GameEntry *g)
 {
-    if (!g) return 0;
-    if (g->mednafen && g->mednafen[0]) return 0;
-    if (g->embedRomKey && g->embedRomKey[0]) return 1;
-    if (g->dir && g->dir[0] && g->binary && g->binary[0]) return 1;
-    return 0;
+    return CatPick_IsPort(g);
 }
 
 static int Version_IsPort(int sys, int i)
@@ -168,31 +164,12 @@ static int Version_GroupHasPort(int sys, const VerGroup *g)
     return 0;
 }
 
-/* Best catalog row for a folder or file title. Prefers curated entries
- * (ROM / port / box art) over name-only wiki rows; Gs_Norm is the matcher. */
+/* Best catalog row for a folder or file title (catpick.h): an exact title
+ * wins, then curated entries (ROM / port / box art) over name-only wiki rows. */
 static const GameEntry *Version_BestCatalog(int sys, const char *name)
 {
-    const GameEntry *best = NULL;
-    int bestScore = 0, bestPri = -1, n;
-    if (sys < 0 || sys >= SYSTEM_COUNT || !verOrigin[sys] || !name || !name[0])
-        return NULL;
-    n = verOriginN[sys] ? *verOriginN[sys] : 0;
-    for (int i = 0; i < n; i++) {
-        const GameEntry *e = &verOrigin[sys][i];
-        int score, pri = 0;
-        if (!e->title || !e->title[0]) continue;
-        score = Gs_MatchScore(name, e->title);
-        if (score < 500) continue;
-        if (e->rom && e->rom[0]) pri += 2;
-        if (Version_EntryIsPort(e)) pri += 2;
-        if (e->boxartPath && e->boxartPath[0]) pri += 1;
-        if (!best || pri > bestPri || (pri == bestPri && score > bestScore)) {
-            best = e;
-            bestPri = pri;
-            bestScore = score;
-        }
-    }
-    return best;
+    if (sys < 0 || sys >= SYSTEM_COUNT || !verOrigin[sys]) return NULL;
+    return CatPick_Best(verOrigin[sys], verOriginN[sys] ? *verOriginN[sys] : 0, name);
 }
 
 /* Catalog title for a live/folder game, looked up by ROM basename
@@ -212,6 +189,24 @@ static const char *Version_CatalogTitle(int sys, const GameEntry *g)
         if (have[0] && strcmp(want, have) == 0) return e->title;
     }
     return NULL;
+}
+
+/* A scrape gave game g (a live copy of a raw row) its first cover path. */
+static void Version_SetBoxart(int sys, GameEntry *g, const char *rel)
+{
+    if (!g || !rel || !rel[0]) return;
+    if (sys >= 0 && sys < SYSTEM_COUNT && g->rom && g->rom[0]) {
+        for (int i = 0; i < verRawN[sys]; i++) {
+            if (!verRaw[sys][i].rom || strcmp(verRaw[sys][i].rom, g->rom) != 0) continue;
+            if (!verRaw[sys][i].boxartPath || !verRaw[sys][i].boxartPath[0]) {
+                snprintf(verBox[sys][i], sizeof(verBox[sys][i]), "%s", rel);
+                verRaw[sys][i].boxartPath = verBox[sys][i];
+            }
+            g->boxartPath = verRaw[sys][i].boxartPath;
+            return;
+        }
+    }
+    g->boxartPath = rel;
 }
 
 static void Version_ApplyCatalog(int sys)
