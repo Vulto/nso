@@ -1,14 +1,17 @@
 /* rewind.h - Mednafen's game rewind (NES and SNES) inside NSO.
  *
- * Mednafen runs with -srwautoenable 1 (600 frames of history). Its rewind key (Backspace) and its
- * fast-forward key (Insert, launch.h) work as is on a keyboard; on a pad NSO injects them with XTest
- * while ZL (rewind) or ZR (fast forward) is held alone; a tap of ZL+ZR opens the Suspend Menu,
- * as on Switch Online. A small patch in the Mednafen tree
+ * Mednafen runs with -srwautoenable 1 (600 frames of history); its rewind, fast-forward and pause
+ * commands sit on F13 / F14 / F15 (launch.h), which NSO presses with XTest. A tap of ZL or ZR on the
+ * pad, or of Backspace or Insert on the keyboard (read with XQueryKeymap; the emulator does not act on
+ * them), opens the rewind screen with the game paused; inside it, holding ZL / Backspace rewinds and
+ * holding ZR / Insert fast-forwards, releasing pauses again, and B (pad or keyboard) closes it and
+ * resumes the game once B is released. Holding them during play does nothing. A tap of ZL+ZR opens
+ * the Suspend Menu, as on Switch Online. A small patch in the Mednafen tree
  * (src/drivers/main.cpp, NSO_REWIND_SHM) publishes every emulated frame, the number of frames
- * that can still be rewound, whether rewind or fast forward is active, and a thumbnail of the game
- * every second (60 frames) to a shared file. While either is active NSO hides the emulator's window
+ * that can still be rewound, whether the game is paused, and a thumbnail of the game
+ * every second (60 frames) to a shared file. While the screen is open NSO hides the emulator's window
  * (X Shape: it keeps the keyboard focus), draws the live frame itself, shrunk over the gray panel
- * with the thumbnail strip, per rewindanim.h (the same look for both).
+ * with the thumbnail strip, per rewindanim.h.
  * With "Show controls in game" a black caption bar is drawn over the bottom edge of the game (the
  * window stays full size): at game start for a few seconds, and while rewinding. Linux only. */
 #ifndef NSO_REWIND_H
@@ -23,8 +26,8 @@ void Rewind_End(void);
 /* Back to the plain game window at once (key released, window shown): before the Suspend Menu grabs it. */
 void Rewind_Reset(void);
 /* Once a frame; inGame = an external game is on screen (not its Suspend Menu). */
-/* zl / zr: the pad's triggers. Held alone past RW_HOLD_MS: rewind / fast forward. */
-void Rewind_Frame(float dt, bool inGame, bool zl, bool zr);
+/* zl / zr / b: the pad's triggers and its B (Back) button. */
+void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b);
 /* True once after a tap of ZL+ZR: open the Suspend Menu. */
 bool Rewind_MenuTap(void);
 bool Rewind_Session(void);
@@ -34,8 +37,8 @@ bool Rewind_NeedsDraw(void);
  * Geometry sub-screen previews on it, because the End menu's screenshot already carries the shader.
  * false while no frame was published yet. */
 bool Rewind_LiveFrame(Texture2D *tex, Rectangle *src);
-void Rewind_Draw(Font font, const char *capHold, const char *capHoldKey, const char *capRewind, const char *capFF,
-                 const char *capSuspend, const char *capBack, const char *capOk);
+void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const char *capRewind, const char *capFF,
+                 const char *capBack);
 
 #ifdef REWIND_IMPLEMENTATION
 #ifndef REWIND_IMPLEMENTATION_ONCE
@@ -58,17 +61,22 @@ void Rewind_Draw(Font font, const char *capHold, const char *capHoldKey, const c
 #undef Font
 
 enum { RW_MAGIC = 0x3157524E, RW_FW = 256, RW_FH = 240, RW_SLOTS = 64, RW_HEAD = 4096,
-       RW_FRAME_BYTES = RW_FW * RW_FH * 4, RW_HOLD_MS = 250 };
+       RW_FRAME_BYTES = RW_FW * RW_FH * 4, RW_HOLD_MS = 250,
+       RW_KC_REWIND = 191, RW_KC_FF = 192, RW_KC_PAUSE = 193 };   /* X keycodes of F13-F15 (evdev) */
 typedef struct {   /* same layout as Mednafen's NsoRwHeader */
     uint32_t magic, version, seq, enabled, w, h, rewinding, history, maxhist, frame, stride, nslots, head;
     uint32_t slot_frame[RW_SLOTS];
     uint32_t fastforward;   /* the fast-forward key is active (0 with an older Mednafen) */
+    uint32_t paused;        /* Mednafen's pause (frame advance) holds the game (version 2) */
 } RewindShm;
 
 static struct {
-    bool session, pixel, scanlines, crtgeom, showControls, texOk, hidden, injBack, injIns, menuTap, filterPoint;
-    bool gestBoth, ffMode;   /* gestBoth: ZL+ZR were down together in this press; ffMode: the look is fast forward */
-    int gestAct;             /* 0 none yet, 1 rewind (ZL), 2 fast forward (ZR) */
+    bool session, pixel, scanlines, crtgeom, showControls, texOk, hidden, injBack, injIns, injPause, menuTap, filterPoint;
+    bool gestBoth;   /* ZL+ZR were down together in this press */
+    bool open;       /* the rewind screen is open */
+    bool holdPause;  /* closed with B: the game stays paused until B is released */
+    int run;         /* inside the screen: 0 paused, 1 rewinding, 2 fast-forwarding */
+    float pauseCool, pauseDown;
     char shmPath[1300], menuDir[1200];
     void *map;
     size_t mapSize;
@@ -104,24 +112,49 @@ static void Rewind_SetHidden(bool hide)
     rw.hidden = hide;
 }
 
-static void Rewind_Key(KeySym sym, bool *injected, bool down)
+static void Rewind_Key(int code, bool *injected, bool down)
 {
     if (!rw.dpy || *injected == down) return;
-    KeyCode code = XKeysymToKeycode(rw.dpy, sym);
-    if (!code) return;
-    XTestFakeKeyEvent(rw.dpy, code, down, CurrentTime);
+    XTestFakeKeyEvent(rw.dpy, (unsigned)code, down, CurrentTime);
     XSync(rw.dpy, False);
     *injected = down;
 }
 
-/* Releases both injected keys and forgets the trigger press. */
+/* Releases the injected keys and forgets the trigger press. */
 static void Rewind_KeysUp(void)
 {
-    Rewind_Key(XK_BackSpace, &rw.injBack, false);
-    Rewind_Key(XK_Insert, &rw.injIns, false);
+    Rewind_Key(RW_KC_REWIND, &rw.injBack, false);
+    Rewind_Key(RW_KC_FF, &rw.injIns, false);
+    Rewind_Key(RW_KC_PAUSE, &rw.injPause, false);
     rw.gestT = 0.0f;
     rw.gestBoth = false;
-    rw.gestAct = 0;
+    rw.run = 0;
+}
+
+/* The physical keyboard, whatever window has the focus. */
+static bool Rewind_KeyDown(const char keys[32], KeySym sym)
+{
+    KeyCode c = rw.dpy ? XKeysymToKeycode(rw.dpy, sym) : 0;
+    return c && (keys[c >> 3] & (1 << (c & 7)));
+}
+
+/* A Mednafen that publishes its pause state (shared file version 2). */
+static bool Rewind_CanPause(void) { return rw.shm && rw.shm->version >= 2; }
+
+/* Brings Mednafen's pause to `want`: one press of its pause key (held a few frames so Mednafen sees it),
+ * then a wait for the shared file to show the new state before trying again. */
+static void Rewind_Pause(bool want, float dt)
+{
+    if (rw.injPause) {
+        rw.pauseDown -= dt;
+        if (rw.pauseDown <= 0.0f) Rewind_Key(RW_KC_PAUSE, &rw.injPause, false);
+        return;
+    }
+    if (rw.pauseCool > 0.0f) { rw.pauseCool -= dt; return; }
+    if (!Rewind_CanPause() || (rw.shm->paused != 0) == want) return;
+    Rewind_Key(RW_KC_PAUSE, &rw.injPause, true);
+    rw.pauseDown = 0.05f;
+    rw.pauseCool = 0.25f;
 }
 
 static void Rewind_Unload(void)
@@ -163,6 +196,7 @@ void Rewind_Reset(void)
 {
     if (!rw.session) return;
     Rewind_KeysUp();
+    rw.open = false;
     RewindAnim_Init(&rw.anim);
     Rewind_SetHidden(false);
 }
@@ -206,11 +240,12 @@ static void Rewind_Textures(void)
     rw.seenSeq = 0;
 }
 
-void Rewind_Frame(float dt, bool inGame, bool zl, bool zr)
+void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
 {
     if (!rw.session) return;
     if (!inGame) {
         Rewind_KeysUp();
+        rw.open = false;
         if (rw.anim.phase) RewindAnim_Init(&rw.anim);
         Rewind_SetHidden(false);
         return;
@@ -220,26 +255,43 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr)
         rw.retry -= dt;
         if (rw.retry <= 0.0f) { rw.retry = 0.25f; Rewind_Open(); }
     }
-    /* ZL alone held past RW_HOLD_MS = rewind (Backspace into the emulator), ZR alone = fast forward
-     * (Insert), each until its trigger is released; ZL+ZR together (before either fired) = Suspend
-     * Menu when both are released. */
-    if (zl || zr) {
-        rw.gestT += dt;
-        if (zl && zr && !rw.gestAct) rw.gestBoth = true;
-        if (!rw.gestBoth && !rw.gestAct && rw.gestT * 1000.0f >= (float)RW_HOLD_MS) rw.gestAct = zl ? 1 : 2;
-        Rewind_Key(XK_BackSpace, &rw.injBack, rw.gestAct == 1 && zl);
-        Rewind_Key(XK_Insert, &rw.injIns, rw.gestAct == 2 && zr);
+    char keys[32] = { 0 };
+    if (rw.dpy) XQueryKeymap(rw.dpy, keys);
+    bool kRw = Rewind_KeyDown(keys, XK_BackSpace), kFf = Rewind_KeyDown(keys, XK_Insert);
+    bool back = b || Rewind_KeyDown(keys, XK_b);
+    bool rwIn = zl || kRw, ffIn = zr || kFf;
+    if (!rw.open) {
+        /* a tap (released before RW_HOLD_MS) of ZL, ZR, Backspace or Insert opens the screen; a longer
+         * hold does nothing; ZL+ZR together = Suspend Menu when both are released */
+        if (rwIn || ffIn) {
+            rw.gestT += dt;
+            if (zl && zr) rw.gestBoth = true;
+        } else if (rw.gestT > 0.0f) {
+            if (rw.gestBoth) rw.menuTap = true;
+            else if (rw.gestT * 1000.0f < (float)RW_HOLD_MS && Rewind_CanPause() && rw.shm->enabled) {
+                rw.open = true;
+                rw.run = 0;
+            }
+            rw.gestT = 0.0f;
+            rw.gestBoth = false;
+        }
     } else {
-        if (rw.gestBoth && !rw.gestAct) rw.menuTap = true;
-        Rewind_KeysUp();
+        /* inside: hold to rewind / fast-forward, release to pause; B (while paused) closes */
+        if (rw.run == 0) rw.run = rwIn && !ffIn ? 1 : ffIn && !rwIn ? 2 : 0;
+        else if ((rw.run == 1 && !rwIn) || (rw.run == 2 && !ffIn)) rw.run = 0;
+        if (rw.run == 0 && back) { rw.open = false; rw.holdPause = true; }
     }
-    bool rewinding = rw.shm && rw.shm->enabled && rw.shm->rewinding;
-    bool ff = rw.shm && rw.shm->fastforward;
+    if (rw.holdPause && !back) rw.holdPause = false;
+    /* rewind / fast-forward key before unpausing, and pausing before letting go of it, so no frame
+     * plays forward in between */
+    bool wantPause = (rw.open && rw.run == 0) || rw.holdPause;
+    if (wantPause) Rewind_Pause(true, dt);
+    Rewind_Key(RW_KC_REWIND, &rw.injBack, rw.open && rw.run == 1);
+    Rewind_Key(RW_KC_FF, &rw.injIns, rw.open && rw.run == 2);
+    if (!wantPause) Rewind_Pause(false, dt);
     bool was = RewindAnim_Active(&rw.anim);
-    if (!was && (rewinding || ff)) rw.pressAlpha = RewindAnim_StartAlpha(rw.startT);   /* caption 1 only if it is showing */
-    if (rewinding) rw.ffMode = false;
-    else if (ff) rw.ffMode = true;
-    RewindAnim_Step(&rw.anim, rewinding || ff, dt);
+    if (!was && rw.open) rw.pressAlpha = RewindAnim_StartAlpha(rw.startT);   /* caption 1 only if it is showing */
+    RewindAnim_Step(&rw.anim, rw.open, dt);
     if (!was && RewindAnim_Active(&rw.anim)) {
         XWindowAttributes at;
         int (*old)(Display *, XErrorEvent *) = XSetErrorHandler(Rewind_XError);
@@ -332,8 +384,8 @@ static void Rw_Row(Font f, float k, const RwItem *it, int n, float xr, float cy,
     }
 }
 
-void Rewind_Draw(Font font, const char *capHold, const char *capHoldKey, const char *capRewind, const char *capFF,
-                 const char *capSuspend, const char *capBack, const char *capOk)
+void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const char *capRewind, const char *capFF,
+                 const char *capBack)
 {
     if (!rw.session) return;
     const float W = (float)GetScreenWidth(), H = (float)GetScreenHeight(), k = H / 720.0f;
@@ -374,8 +426,8 @@ void Rewind_Draw(Font font, const char *capHold, const char *capHoldKey, const c
         if (look.panelAlpha > 0.003f)
             DrawRectangle(0, (int)top, (int)W, (int)(H - top) + 1,
                           Fade((Color){ REWIND_PANEL_GRAY, REWIND_PANEL_GRAY, REWIND_PANEL_GRAY, 255 }, look.panelAlpha));
-        /* thumbnails: the selected (live) frame centred, every frame that can go back to its left
-         * (fast forward: mirrored, the frames come in from the right) */
+        /* thumbnails: the selected (live) frame centred, every frame that can go back to its left,
+         * and the same frames mirrored on its right, coming in from the right edge */
         if (look.thumbAlpha > 0.003f) {
             float th = REWIND_THUMB_H * k * look.thumbScale, tw = th * aspect;
             float step = tw + REWIND_GAP * k, cx = W * 0.5f, ty = top + REWIND_THUMB_DY * k;
@@ -385,19 +437,23 @@ void Rewind_Draw(Font font, const char *capHold, const char *capHoldKey, const c
             for (int i = 0; i < RW_SLOTS; i++) {
                 uint32_t sf = s->slot_frame[i];
                 if (!sf || (int)sf > frame + stride || frame - (int)sf >= (int)s->maxhist) continue;
-                float tx = (rw.ffMode ? RewindStripFF_X(cx, step, frame, (int)sf, stride, lead)
-                                      : RewindStrip_X(cx, step, frame, (int)sf, stride)) - tw * 0.5f;
-                if (tx + tw < 0.0f || tx > W) continue;
-                float a = (rw.ffMode ? RewindStripFF_Alpha(frame, (int)sf, stride, lead)
-                                     : RewindStrip_Alpha(frame, (int)sf, stride)) * look.thumbAlpha * 0.7f;
-                if (a <= 0.003f) continue;
-                if (rw.slotLoaded[i] != sf) {
-                    UpdateTextureRec(rw.slotTex[i], (Rectangle){ 0, 0, (float)s->w, (float)s->h },
-                                     base + (size_t)RW_FRAME_BYTES * (1 + i));
-                    rw.slotLoaded[i] = sf;
-                    SetTextureFilter(rw.slotTex[i], TEXTURE_FILTER_BILINEAR);
+                /* both sides: the rewind strip on the left (frames enter from the left while rewinding),
+                 * the fast-forward strip on the right (frames enter from the right while fast-forwarding) */
+                for (int side = 0; side < 2; side++) {
+                    float tx = (side ? RewindStripFF_X(cx, step, frame, (int)sf, stride, lead)
+                                     : RewindStrip_X(cx, step, frame, (int)sf, stride)) - tw * 0.5f;
+                    if (tx + tw < 0.0f || tx > W) continue;
+                    float a = (side ? RewindStripFF_Alpha(frame, (int)sf, stride, lead)
+                                    : RewindStrip_Alpha(frame, (int)sf, stride)) * look.thumbAlpha * 0.7f;
+                    if (a <= 0.003f) continue;
+                    if (rw.slotLoaded[i] != sf) {
+                        UpdateTextureRec(rw.slotTex[i], (Rectangle){ 0, 0, (float)s->w, (float)s->h },
+                                         base + (size_t)RW_FRAME_BYTES * (1 + i));
+                        rw.slotLoaded[i] = sf;
+                        SetTextureFilter(rw.slotTex[i], TEXTURE_FILTER_BILINEAR);
+                    }
+                    DrawTexturePro(rw.slotTex[i], src, (Rectangle){ tx, ty, tw, th }, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, a));
                 }
-                DrawTexturePro(rw.slotTex[i], src, (Rectangle){ tx, ty, tw, th }, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, a));
             }
             float bw = 2.0f * k;
             Rectangle sel = { cx - tw * 0.5f, ty, tw, th };
@@ -415,12 +471,14 @@ void Rewind_Draw(Font font, const char *capHold, const char *capHoldKey, const c
         look.cap1 *= rw.pressAlpha;
     }
     if (look.bar > 0.003f) DrawRectangle(0, (int)(H - barH), (int)W, (int)barH + 1, Fade(BLACK, look.bar));
-    const RwItem hold[] = { { 1, NULL, 0 }, { 3, NULL, 9 }, { 2, NULL, 9 }, { 0, capHold, 9 },
-                            { 0, capHoldKey, 34 }, { 1, NULL, 9 }, { 0, capRewind, 9 },
-                            { 0, capHoldKey, 34 }, { 2, NULL, 9 }, { 0, capFF, 9 } };
-    Rw_Row(font, k, hold, 10, xr, cy, look.cap1);
-    const RwItem second[] = { { 1, NULL, 0 }, { 3, NULL, 9 }, { 2, NULL, 9 }, { 0, capSuspend, 9 },
-                              { 4, NULL, 34 }, { 0, capBack, 9 }, { 5, NULL, 34 }, { 0, capOk, 9 } };
+    /* in play: ZL+ZR Suspend Menu, a tap of ZL / ZR opens the screen */
+    const RwItem first[] = { { 1, NULL, 0 }, { 3, NULL, 9 }, { 2, NULL, 9 }, { 0, capSuspend, 9 },
+                             { 1, NULL, 34 }, { 0, capRewind, 9 }, { 2, NULL, 34 }, { 0, capFF, 9 } };
+    Rw_Row(font, k, first, 8, xr, cy, look.cap1);
+    /* inside the screen */
+    const RwItem second[] = { { 0, capHold, 0 }, { 1, NULL, 9 }, { 0, capRewind, 9 },
+                              { 0, capHold, 34 }, { 2, NULL, 9 }, { 0, capFF, 9 },
+                              { 4, NULL, 34 }, { 0, capBack, 9 } };
     Rw_Row(font, k, second, 8, xr, cy, look.cap2);
 }
 
@@ -428,14 +486,13 @@ void Rewind_Draw(Font font, const char *capHold, const char *capHoldKey, const c
 void Rewind_Begin(const char *a, const char *b, bool c, bool d, bool e, bool f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; }
 void Rewind_Reset(void) {}
 void Rewind_End(void) {}
-void Rewind_Frame(float dt, bool a, bool b, bool c) { (void)dt; (void)a; (void)b; (void)c; }
+void Rewind_Frame(float dt, bool a, bool b, bool c, bool d) { (void)dt; (void)a; (void)b; (void)c; (void)d; }
 bool Rewind_MenuTap(void) { return false; }
 bool Rewind_Session(void) { return false; }
 bool Rewind_NeedsDraw(void) { return false; }
 bool Rewind_LiveFrame(Texture2D *t, Rectangle *r) { (void)t; (void)r; return false; }
-void Rewind_Draw(Font f, const char *a, const char *b, const char *c, const char *d, const char *e, const char *g,
-                 const char *h)
-{ (void)f; (void)a; (void)b; (void)c; (void)d; (void)e; (void)g; (void)h; }
+void Rewind_Draw(Font f, const char *a, const char *b, const char *c, const char *d, const char *e)
+{ (void)f; (void)a; (void)b; (void)c; (void)d; (void)e; }
 #endif
 #endif
 #endif

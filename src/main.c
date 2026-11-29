@@ -9490,7 +9490,8 @@ int main(int argc, char **argv) {
                               && !externalQuitting && !isLaunching && !live.parked;
                 bool pad = IsGamepadAvailable(0);
                 Rewind_Frame(dt, inGame, pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
-                             pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2));
+                             pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
+                             pad && IsGamepadButtonDown(0, NSO_BTN_B));
                 if (Rewind_MenuTap() && inGame && NsoProcOk(gamePid)) kill(gamePid, SIGUSR1);
             }
         }
@@ -9997,7 +9998,7 @@ int main(int argc, char **argv) {
         if (Live_Busy() && currentState != EMBED && !GameExitActive() && !externalResumeAfterFrame && !externalQuitting) {
             DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), BLACK);
             if (Rewind_Session())
-                Rewind_Draw(font, T(S_RW_HOLD), T(S_RW_HOLDKEY), T(S_RW_REWIND), T(S_RW_FF), T(S_RW_SUSPEND), T(S_RW_BACK), T(S_RW_OK));
+                Rewind_Draw(font, T(S_RW_SUSPEND), T(S_RW_HOLDKEY), T(S_RW_REWIND), T(S_RW_FF), T(S_RW_BACK));
         } else if (!isLaunching && currentState != EMBED) {
             Repo_NoticeDraw(font);
             PadNotice_Draw(font);
