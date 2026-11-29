@@ -72,17 +72,18 @@ int main(void)
     if (a.phase != 1) { fprintf(stderr, "FAIL re-press phase\n"); fails++; }
 
     /* strip */
-    /* snapped: whole steps per full stride of age */
-    near("strip newest", RewindStrip_X(640, 176, 100, 96, 12), 640 - 176, 0.01f);
-    near("strip older", RewindStrip_X(640, 176, 100, 84, 12), 640 - 176 * 2.0f, 0.01f);
-    near("strip snaps", RewindStrip_X(640, 176, 107, 84, 12), 640 - 176 * 2.0f, 0.01f);
-    near("strip next step", RewindStrip_X(640, 176, 108, 84, 12), 640 - 176 * 3.0f, 0.01f);
+    /* slide over the first quarter of each stride, then locked */
+    near("strip locked", RewindStrip_X(640, 176, 100, 84, 12), 640 - 176 * 2.0f, 0.01f);
+    near("strip still locked", RewindStrip_X(640, 176, 107, 84, 12), 640 - 176 * 2.0f, 0.01f);
+    near("strip sliding", RewindStrip_X(640, 176, 109, 84, 12), 640 - 176 * (2.0f + 1.0f / 3.0f), 0.01f);
+    near("strip next lock", RewindStrip_X(640, 176, 111, 84, 12), 640 - 176 * 3.0f, 0.01f);
+    near("strip newest out of centre", RewindStrip_X(640, 176, 100, 100, 12), 640, 0.01f);
     near("strip future off", RewindStrip_X(640, 176, 100, 103, 12), REWIND_STRIP_OFF, 1.0f);
-    /* fast forward: mirrored, entering at lead steps right, snapping left */
-    near("ff strip new", RewindStripFF_X(640, 176, 100, 100, 12, 5.0f), 640 + 176 * 5.0f, 0.01f);
-    near("ff strip older", RewindStripFF_X(640, 176, 100, 76, 12, 5.0f), 640 + 176 * 3.0f, 0.01f);
-    near("ff strip snaps", RewindStripFF_X(640, 176, 106, 100, 12, 5.0f), 640 + 176 * 5.0f, 0.01f);
-    near("ff strip gone at centre", RewindStripFF_X(640, 176, 100, 40, 12, 5.0f), REWIND_STRIP_OFF, 1.0f);
+    /* fast forward: mirrored, entering past lead steps right, sliding then locking leftward */
+    near("ff strip new", RewindStripFF_X(640, 176, 100, 100, 12, 5.0f), 640 + 176 * 6.0f, 0.01f);
+    near("ff strip locked", RewindStripFF_X(640, 176, 100, 76, 12, 5.0f), 640 + 176 * 4.0f, 0.01f);
+    near("ff strip sliding", RewindStripFF_X(640, 176, 101, 76, 12, 5.0f), 640 + 176 * (4.0f - 1.0f / 3.0f), 0.01f);
+    near("ff strip gone at centre", RewindStripFF_X(640, 176, 100, 20, 12, 5.0f), REWIND_STRIP_OFF, 1.0f);
     /* opacity: opaque next to the centre, fading out toward the edges */
     near("alpha next to centre", RewindStrip_EdgeAlpha(640 - 176, 640, 176, 640), 1.0f, 0.001f);
     near("alpha right side", RewindStrip_EdgeAlpha(640 + 176, 640, 176, 640), 1.0f, 0.001f);
