@@ -4,7 +4,9 @@
  * commands sit on F13 / F14 / F15 (launch.h), which NSO presses with XTest. A tap of ZL or ZR on the
  * pad, or of Backspace or Insert on the keyboard (read with XQueryKeymap; the emulator does not act on
  * them), opens the rewind screen with the game paused; inside it, holding ZL / Backspace rewinds and
- * holding ZR / Insert fast-forwards, releasing pauses again, and B (pad or keyboard) closes it and
+ * holding ZR / Insert fast-forwards, releasing pauses again; a tap steps one thumbnail back or forward
+ * (to the next thumbnail's frame, at fast-forward speed, Mednafen stopping there by itself: stop_at),
+ * and B (pad or keyboard) closes it and
  * resumes the game once B is released. Holding them during play does nothing. A tap of ZL+ZR opens
  * the Suspend Menu, as on Switch Online. A small patch in the Mednafen tree
  * (src/drivers/main.cpp, NSO_REWIND_SHM) publishes every emulated frame, the number of frames
@@ -68,6 +70,7 @@ typedef struct {   /* same layout as Mednafen's NsoRwHeader */
     uint32_t slot_frame[RW_SLOTS];
     uint32_t fastforward;   /* the fast-forward key is active (0 with an older Mednafen) */
     uint32_t paused;        /* Mednafen's pause (frame advance) holds the game (version 2) */
+    uint32_t stop_at;       /* written by NSO: Mednafen pauses when frame reaches it (version 3) */
 } RewindShm;
 
 static struct {
@@ -75,12 +78,15 @@ static struct {
     bool gestBoth;   /* ZL+ZR were down together in this press */
     bool open;       /* the rewind screen is open */
     bool holdPause;  /* closed with B: the game stays paused until B is released */
-    int run;         /* inside the screen: 0 paused, 1 rewinding, 2 fast-forwarding */
-    float pauseCool, pauseDown;
+    int run;         /* inside the screen: 0 paused, 1 / 2 rewinding / fast-forwarding (held),
+                        3 / 4 a one-thumbnail step back / forward (tapped) */
+    int inDir;       /* the trigger or key pressed while paused, not yet a hold: 1 rewind, 2 fast forward */
+    bool stepRan;    /* the step's game ran (Mednafen unpaused) */
+    float pauseCool, pauseDown, inT, stepT;
     char shmPath[1300], menuDir[1200];
     void *map;
     size_t mapSize;
-    const volatile RewindShm *shm;
+    volatile RewindShm *shm;
     Display *dpy;
     Window child;
     RewindAnim anim;
@@ -129,6 +135,8 @@ static void Rewind_KeysUp(void)
     rw.gestT = 0.0f;
     rw.gestBoth = false;
     rw.run = 0;
+    rw.inDir = 0;
+    if (rw.shm) rw.shm->stop_at = 0;
 }
 
 /* The physical keyboard, whatever window has the focus. */
@@ -139,7 +147,7 @@ static bool Rewind_KeyDown(const char keys[32], KeySym sym)
 }
 
 /* A Mednafen that publishes its pause state (shared file version 2). */
-static bool Rewind_CanPause(void) { return rw.shm && rw.shm->version >= 2; }
+static bool Rewind_CanPause(void) { return rw.shm && rw.shm->version >= 3; }
 
 /* Brings Mednafen's pause to `want`: one press of its pause key (held a few frames so Mednafen sees it),
  * then a wait for the shared file to show the new state before trying again. */
@@ -204,11 +212,11 @@ void Rewind_Reset(void)
 static void Rewind_Open(void)
 {
     if (!rw.map) {
-        int fd = open(rw.shmPath, O_RDONLY);
+        int fd = open(rw.shmPath, O_RDWR);   /* read-write: NSO sets stop_at */
         struct stat st;
         size_t want = RW_HEAD + (size_t)RW_FRAME_BYTES * (1 + RW_SLOTS);
         if (fd >= 0 && fstat(fd, &st) == 0 && (size_t)st.st_size >= want) {
-            void *m = mmap(NULL, want, PROT_READ, MAP_SHARED, fd, 0);
+            void *m = mmap(NULL, want, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
             if (m != MAP_FAILED) {
                 const RewindShm *h = m;
                 if (h->magic == RW_MAGIC) { rw.map = m; rw.mapSize = want; rw.shm = m; }
@@ -276,18 +284,46 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
             rw.gestBoth = false;
         }
     } else {
-        /* inside: hold to rewind / fast-forward, release to pause; B (while paused) closes */
-        if (rw.run == 0) rw.run = rwIn && !ffIn ? 1 : ffIn && !rwIn ? 2 : 0;
-        else if ((rw.run == 1 && !rwIn) || (rw.run == 2 && !ffIn)) rw.run = 0;
-        if (rw.run == 0 && back) { rw.open = false; rw.holdPause = true; }
+        /* inside: hold to rewind / fast-forward, release to pause; a tap steps one thumbnail; B (while
+         * paused) closes */
+        if (rw.run >= 3) {   /* a step: done once Mednafen paused itself at stop_at */
+            rw.stepT += dt;
+            if (!rw.shm->paused) rw.stepRan = true;
+            bool stuck = rw.stepT > 2.0f || (rw.run == 3 && rw.stepRan && rw.shm->history == 0);
+            if ((rw.stepRan && rw.shm->paused) || stuck) { rw.shm->stop_at = 0; rw.run = 0; }
+        } else if (rw.run == 0) {
+            int dir = rwIn && !ffIn ? 1 : ffIn && !rwIn ? 2 : 0;
+            if (dir) {
+                if (rw.inDir != dir) { rw.inDir = dir; rw.inT = 0.0f; }
+                rw.inT += dt;
+                if (rw.inT * 1000.0f >= (float)RW_HOLD_MS) { rw.run = dir; rw.inDir = 0; }
+            } else if (rw.inDir) {   /* released before RW_HOLD_MS: one thumbnail back / forward */
+                int f = (int)rw.shm->frame, st = (int)rw.shm->stride ? (int)rw.shm->stride : 60, to;
+                if (rw.inDir == 1) {
+                    to = ((f - 1) / st) * st;
+                    if (to < f - (int)rw.shm->history) to = f - (int)rw.shm->history;
+                } else {
+                    to = (f / st + 1) * st;
+                }
+                rw.inDir = 0;
+                if (to > 0 && to != f) {
+                    rw.shm->stop_at = (uint32_t)to;
+                    rw.run = to < f ? 3 : 4;
+                    rw.stepT = 0.0f;
+                    rw.stepRan = false;
+                }
+            }
+        } else if ((rw.run == 1 && !rwIn) || (rw.run == 2 && !ffIn)) rw.run = 0;
+        if (rw.run == 0 && !rw.inDir && back) { rw.open = false; rw.holdPause = true; }
     }
     if (rw.holdPause && !back) rw.holdPause = false;
     /* rewind / fast-forward key before unpausing, and pausing before letting go of it, so no frame
      * plays forward in between */
     bool wantPause = (rw.open && rw.run == 0) || rw.holdPause;
     if (wantPause) Rewind_Pause(true, dt);
-    Rewind_Key(RW_KC_REWIND, &rw.injBack, rw.open && rw.run == 1);
-    Rewind_Key(RW_KC_FF, &rw.injIns, rw.open && rw.run == 2);
+    /* a step back runs at fast-forward speed too (Mednafen's fast forward speeds up its rewind) */
+    Rewind_Key(RW_KC_REWIND, &rw.injBack, rw.open && (rw.run == 1 || rw.run == 3));
+    Rewind_Key(RW_KC_FF, &rw.injIns, rw.open && (rw.run == 2 || rw.run == 3 || rw.run == 4));
     if (!wantPause) Rewind_Pause(false, dt);
     bool was = RewindAnim_Active(&rw.anim);
     if (!was && rw.open) rw.pressAlpha = RewindAnim_StartAlpha(rw.startT);   /* caption 1 only if it is showing */

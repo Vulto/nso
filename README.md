@@ -95,7 +95,8 @@ The Emulated tab scrapes box art.
 
 **Rewind and fast forward (NES, SNES):** tap ZL or ZR on the pad (Backspace or Insert on
 the keyboard) to open the rewind screen; the game pauses. Inside it, hold ZL / Backspace to
-rewind and ZR / Insert to fast forward; releasing pauses again, and B (pad or keyboard)
+rewind and ZR / Insert to fast forward; releasing pauses again; a tap steps one thumbnail
+back or forward; and B (pad or keyboard)
 closes the screen and resumes the game. A tap of ZL + ZR opens the Suspend Menu (Home on
 the keyboard). The game shrinks, a panel rises with one thumbnail per second of history
 (rewind frames come in from the left, fast-forward frames from the right), and a caption

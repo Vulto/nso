@@ -157,33 +157,23 @@ static inline void RewindAnim_Step(RewindAnim *a, bool rewinding, float dt)
 }
 
 /* Thumbnail strip: the selected frame sits at cx; the thumbnail taken `slotFrame` (of `frame`
- * recorded frames, one every `stride`) lies to its left, one step (width + gap) per stride of age.
- * Each step is a slide over the first REWIND_STRIP_SLIDE of the stride (linear, no ease), then the
- * thumbnail stays locked in its place until the next one. Slots from the future (rewound past) are
- * not shown: they return far off screen (REWIND_STRIP_OFF). */
+ * recorded frames, one every `stride`) lies to its left, one step (width + gap) per stride, so the
+ * strip slides as the game goes back. A slot from the future (rewound past) slides on under the
+ * selected frame and is gone once fully under it (REWIND_STRIP_OFF: far off screen). */
 #define REWIND_STRIP_OFF (-1.0e9f)
-#define REWIND_STRIP_SLIDE 0.25f
-/* Steps from the centre: n + t, n whole strides of age, t the slide of the current one (0..1). */
-static inline float RewindStrip_Steps(int age, int stride)
-{
-    int n = age / stride;
-    float t = (float)(age % stride) / ((float)stride * REWIND_STRIP_SLIDE);
-    return (float)n + (t > 1.0f ? 1.0f : t);
-}
-
 static inline float RewindStrip_X(float cx, float step, int frame, int slotFrame, int stride)
 {
     int d = frame - slotFrame;
-    if (d < 0) return REWIND_STRIP_OFF;
-    return cx - step * RewindStrip_Steps(d, stride);
+    if (d <= -stride) return REWIND_STRIP_OFF;
+    return cx - step * (1.0f + (float)d / (float)stride);
 }
 
-/* Fast forward: the strip mirrored. A thumbnail enters at `lead` + 1 steps right of cx when it is
- * taken and slides (then locks) one step left per stride toward the selected frame, ending under it. */
+/* Fast forward: the strip mirrored. A thumbnail enters `lead` steps right of cx when it is taken and
+ * slides left one step per stride, on under the selected frame, gone once fully under it. */
 static inline float RewindStripFF_X(float cx, float step, int frame, int slotFrame, int stride, float lead)
 {
     int d = frame - slotFrame;
-    float p = lead + 1.0f - RewindStrip_Steps(d, stride);
+    float p = lead - (float)d / (float)stride;
     if (d < 0 || p < 0.0f) return REWIND_STRIP_OFF;
     return cx + step * p;
 }

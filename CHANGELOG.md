@@ -7,7 +7,8 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 - Rewind and fast forward (NES and SNES, Mednafen) share one screen, as on
   Switch Online: a tap of ZL or ZR (Backspace or Insert on the keyboard) opens
   it with the game paused; inside, hold ZL / Backspace to rewind and ZR /
-  Insert to fast forward (releasing pauses again), and B (pad or keyboard)
+  Insert to fast forward (releasing pauses again), tap them to step one
+  thumbnail back or forward (the strip switches slots quickly), and B (pad or keyboard)
   closes it and resumes the game. Holding them during play does nothing. The
   thumbnail strip shows the frames on both sides: rewind frames come in from
   the left, fast-forward frames from the right. A ZL + ZR tap still opens the
@@ -15,7 +16,7 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
   Rewind  ZR Fast forward" in play, "Hold ZL Rewind  Hold ZR Fast forward
   B Back" inside. Mednafen's rewind, fast-forward and pause commands move to
   F13-F15, which NSO presses; needs the patched Mednafen (shared-file
-  `fastforward` and `paused` fields).
+  `fastforward`, `paused` and `stop_at` fields).
 - "Show controls in game" is on by default (a saved choice is kept).
 
 ### 0.2.1 (not tagged yet)
