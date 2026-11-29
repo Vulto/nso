@@ -93,10 +93,11 @@ The Emulated tab scrapes box art.
 
 ![Image scraping and Hide unplayable](docs/screenshots/settings-scraping.png)
 
-**Rewind (NES, SNES):** hold ZL + ZR on the pad or Backspace on the keyboard. The
-game shrinks, a panel rises with one thumbnail per second of history, and a caption
-bar (with "Show controls in game") shows at game start and while rewinding. Shots
-of it show game frames, so they are not included here.
+**Rewind and fast forward (NES, SNES):** hold ZL on the pad or Backspace on the keyboard
+to rewind; hold ZR or Insert to fast forward. A tap of ZL + ZR opens the Suspend Menu.
+The game shrinks, a panel rises with one thumbnail per second of history, and a caption
+bar (with "Show controls in game", on by default) shows at game start and while rewinding or fast
+forwarding. Shots of it show game frames, so they are not included here.
 
 ## Build
 

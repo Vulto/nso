@@ -4,6 +4,13 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- Fast forward (NES and SNES, Mednafen): hold ZR on the pad or Insert on the
+  keyboard; it shows the same screen as rewind. Rewind is now ZL held alone;
+  a ZL + ZR tap still opens the Suspend Menu. The caption adds "Hold ZL
+  Rewind" and "Hold ZR Fast forward" after the Suspend Menu entry. Needs the patched Mednafen (shared-file
+  `fastforward` field).
+- "Show controls in game" is on by default (a saved choice is kept).
+
 ### 0.2.1 (not tagged yet)
 
 Fixes for the first end-user test of 0.2.0. This is still an emulated-games

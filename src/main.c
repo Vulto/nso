@@ -5316,8 +5316,8 @@ static void SysSettings_LoadAll(void) {
     for (int i = 0; i < SYSTEM_COUNT; i++) {
         const char *id = systems[i].platform->id;
         char key[64];
-        /* defaults: NA, rumble on, controls hidden, Pixel Perfect + Scanlines on */
-        SysSettings s = { 0, true, false, 1, true, true, false };
+        /* defaults: NA, rumble on, controls shown, Pixel Perfect + Scanlines on */
+        SysSettings s = { 0, true, true, 1, true, true, false };
         snprintf(key, sizeof(key), "%s.versions", id);
         if (Cfg_Get(text, key, v, sizeof(v))) s.versions = strcmp(v, "na_eu") == 0 ? 1 : 0;
         snprintf(key, sizeof(key), "%s.rumble", id);
@@ -9488,9 +9488,9 @@ int main(int argc, char **argv) {
             } else {
                 bool inGame = currentState != EMBED && !GameExitActive() && !externalResumeAfterFrame
                               && !externalQuitting && !isLaunching && !live.parked;
-                bool chord = IsGamepadAvailable(0) && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2)
-                             && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2);
-                Rewind_Frame(dt, inGame, chord);
+                bool pad = IsGamepadAvailable(0);
+                Rewind_Frame(dt, inGame, pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
+                             pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2));
                 if (Rewind_MenuTap() && inGame && NsoProcOk(gamePid)) kill(gamePid, SIGUSR1);
             }
         }
@@ -9997,7 +9997,7 @@ int main(int argc, char **argv) {
         if (Live_Busy() && currentState != EMBED && !GameExitActive() && !externalResumeAfterFrame && !externalQuitting) {
             DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), BLACK);
             if (Rewind_Session())
-                Rewind_Draw(font, T(S_RW_HOLD), T(S_RW_SUSPEND), T(S_RW_BACK), T(S_RW_OK));
+                Rewind_Draw(font, T(S_RW_HOLD), T(S_RW_HOLDKEY), T(S_RW_REWIND), T(S_RW_FF), T(S_RW_SUSPEND), T(S_RW_BACK), T(S_RW_OK));
         } else if (!isLaunching && currentState != EMBED) {
             Repo_NoticeDraw(font);
             PadNotice_Draw(font);

@@ -64,7 +64,7 @@ typedef enum {
     S_CRT_CORNER, S_CRT_CSMOOTH, S_CRT_HALATION, S_CRT_FILMIC,
     S_CRT_RESET, S_EMB_CRT_INFO,
     /* game rewind caption bar (rewind.h) */
-    S_RW_HOLD, S_RW_SUSPEND, S_RW_BACK, S_RW_OK,
+    S_RW_HOLD, S_RW_HOLDKEY, S_RW_REWIND, S_RW_FF, S_RW_SUSPEND, S_RW_BACK, S_RW_OK,
     /* N64 controller connect pop-up */
     S_PAD_N64_CONNECTED,
     /* keep-alive: a game left running; confirm before closing it for another */
@@ -316,6 +316,9 @@ const char *const nso_strings[LANG_COUNT][S_COUNT] = {
         [S_CRT_RESET] = "Reset to defaults",
         [S_EMB_CRT_INFO] = "    🅑 Back      Hold 🅐: Reset   ",
         [S_RW_HOLD] = "Suspend Menu (Press and hold to rewind)",
+        [S_RW_HOLDKEY] = "Hold",
+        [S_RW_REWIND] = "Rewind",
+        [S_RW_FF] = "Fast forward",
         [S_RW_SUSPEND] = "Suspend Menu",
         [S_RW_BACK] = "Back",
         [S_RW_OK] = "OK",
@@ -532,6 +535,9 @@ const char *const nso_strings[LANG_COUNT][S_COUNT] = {
         [S_CRT_RESET] = "Restaurar padrões",
         [S_EMB_CRT_INFO] = "    🅑 Voltar      Segure 🅐: Restaurar   ",
         [S_RW_HOLD] = "Menu de suspensão (Mantenha pressionado para voltar)",
+        [S_RW_HOLDKEY] = "Segure",
+        [S_RW_REWIND] = "Retroceder",
+        [S_RW_FF] = "Avançar",
         [S_RW_SUSPEND] = "Menu de suspensão",
         [S_RW_BACK] = "Voltar",
         [S_RW_OK] = "OK",
