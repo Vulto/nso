@@ -2494,7 +2494,8 @@ static bool hideNerdLoaded;
  * Tile size, gap and row y do not depend on SYSTEM_COUNT. The group is centred
  * horizontally (odd count: middle tile at screen centre; even count: screen
  * centre in the gap between the two middle tiles). If the row is wider than
- * the screen, it scrolls just enough to keep the selection fully visible. */
+ * the screen, its offset moves linearly with the selection so the first and
+ * last tiles end with a margin to the screen edge. */
 typedef struct { float x0, y, card, gap; } SystemRowLayout;
 
 static const float SYS_TILE           = 386.0f;
@@ -2516,11 +2517,19 @@ static float SystemRowScrollTarget(void)
     float pitch = SYS_TILE + SYS_TILE_GAP;
     float rowW = (float)n * SYS_TILE + (float)(n > 0 ? n - 1 : 0) * SYS_TILE_GAP;
     float s = (1920.0f - rowW) * 0.5f;
-    if (rowW > 1920.0f) {
-        float selL = s + (float)currentSystem * pitch;
-        float selR = selL + SYS_TILE;
-        if (selL < 0.0f) s -= selL;
-        else if (selR > 1920.0f) s -= selR - 1920.0f;
+    if (rowW > 1920.0f && n > 1) {
+        /* Wider than the screen: every move slides the row a bit, from the
+         * first tile at the left margin to the last at the right margin. The
+         * margin is one gap plus the selection ring's reach. */
+        float gapT, ringT, m, first, last, u;
+        MenuSelectRingParams(SYS_TILE, &gapT, &ringT);
+        m = SYS_TILE_GAP + gapT + ringT;
+        first = m;
+        last = 1920.0f - m - (float)(n - 1) * pitch - SYS_TILE;
+        u = (float)currentSystem / (float)(n - 1);
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        s = first + (last - first) * u;
     }
     return s;
 }
