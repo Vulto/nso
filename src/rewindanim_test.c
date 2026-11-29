@@ -71,33 +71,24 @@ int main(void)
     near("re-press scale", RewindAnim_Look(&a).scale, before, 0.01f);
     if (a.phase != 1) { fprintf(stderr, "FAIL re-press phase\n"); fails++; }
 
-    /* strip */
-    /* continuous slide */
-    near("strip newest", RewindStrip_X(640, 176, 100, 96, 12), 640 - 176 * (1.0f + 4.0f / 12.0f), 0.01f);
-    near("strip older", RewindStrip_X(640, 176, 100, 84, 12), 640 - 176 * 2.0f - 176 * 4.0f / 12.0f, 0.01f);
-    near("strip future under centre", RewindStrip_X(640, 176, 100, 106, 12), 640 - 176 * 0.5f, 0.01f);
-    near("strip future gone", RewindStrip_X(640, 176, 100, 112, 12), REWIND_STRIP_OFF, 1.0f);
-    /* a tap: the strip reaches the step's target in REWIND_SNAP_SEC, linearly, then stays there */
+    /* strip: thumbnails one step per stride to the left of the centre, none ahead of the frame */
+    near("strip newest", RewindStrip_X(640, 176, 100, 96, 12), 640 - 176 * (4.0f / 12.0f), 0.01f);
+    near("strip older", RewindStrip_X(640, 176, 100, 84, 12), 640 - 176 * (16.0f / 12.0f), 0.01f);
+    near("strip ahead hidden", RewindStrip_X(640, 176, 100, 106, 12), REWIND_STRIP_OFF, 1.0f);
+    near("strip past the 4th step hidden", RewindStrip_X(640, 176, 100, 52, 12), REWIND_STRIP_OFF, 1.0f);
+    /* opacity: coming out from under the centre, opaque at one step, fading to the 4th */
+    near("alpha under centre", RewindStrip_Alpha(0.25f), 0.0f, 0.001f);
+    near("alpha coming out", RewindStrip_Alpha(0.75f), 0.5f, 0.001f);
+    near("alpha 1st", RewindStrip_Alpha(1.0f), 1.0f, 0.001f);
+    near("alpha 2nd", RewindStrip_Alpha(2.0f), 2.0f / 3.0f, 0.001f);
+    near("alpha 3rd", RewindStrip_Alpha(3.0f), 1.0f / 3.0f, 0.001f);
+    near("alpha gone", RewindStrip_Alpha(4.0f), 0.0f, 0.001f);
+    /* a tap: the strip reaches the step's target in REWIND_SNAP_SEC, eased, then stays there */
     near("snap start", RewindStrip_SnapFrame(120, 60, 0.0f), 120.0f, 0.001f);
     near("snap half", RewindStrip_SnapFrame(120, 60, REWIND_SNAP_SEC * 0.5f), 90.0f, 0.001f);
+    near("snap eased early", RewindStrip_SnapFrame(120, 60, REWIND_SNAP_SEC * 0.25f), 120.0f - 60.0f * 0.0625f, 0.001f);
     near("snap done", RewindStrip_SnapFrame(120, 60, 1.0f), 60.0f, 0.001f);
-    /* fast forward: mirrored, entering at lead steps right and sliding left */
-    near("ff strip new", RewindStripFF_X(640, 176, 100, 100, 12, 5.0f), 640 + 176 * 5.0f, 0.01f);
-    near("ff strip older", RewindStripFF_X(640, 176, 100, 76, 12, 5.0f), 640 + 176 * 3.0f, 0.01f);
-    near("ff strip moves left", RewindStripFF_X(640, 176, 106, 100, 12, 5.0f), 640 + 176 * 4.5f, 0.01f);
-    near("ff strip gone under centre", RewindStripFF_X(640, 176, 100, 20, 12, 5.0f), REWIND_STRIP_OFF, 1.0f);
-    /* opacity: opaque next to the centre, fading out toward the edges */
-    near("alpha next to centre", RewindStrip_EdgeAlpha(640 - 176, 640, 176, 640), 1.0f, 0.001f);
-    near("alpha right side", RewindStrip_EdgeAlpha(640 + 176, 640, 176, 640), 1.0f, 0.001f);
-    near("alpha halfway", RewindStrip_EdgeAlpha(640 - 408, 640, 176, 640), 0.5f, 0.001f);
-    near("alpha edge", RewindStrip_EdgeAlpha(0, 640, 176, 640), 0.0f, 0.001f);
 
-    near("near centre", RewindStrip_NearX(640, 176, 0, 0.0f), 640.0f, 0.001f);
-    near("near 2 back", RewindStrip_NearX(640, 176, -2, 0.0f), 640.0f - 352.0f, 0.001f);
-    near("near step forward half", RewindStrip_NearX(640, 176, 1, RewindStrip_SnapFrame(0, -1, REWIND_SNAP_SEC * 0.5f)), 640.0f + 88.0f, 0.001f);
-    near("near step done", RewindStrip_NearX(640, 176, 1, RewindStrip_SnapFrame(0, -1, 1.0f)), 640.0f, 0.001f);
-    near("near outer half faded", RewindStrip_EdgeAlpha(640 + 352, 640, 176, 176 * REWIND_NEAR_FADE), 0.5f, 0.001f);
-    near("near leaving gone", RewindStrip_EdgeAlpha(640 - 528, 640, 176, 176 * REWIND_NEAR_FADE), 0.0f, 0.001f);
     if (fails) { fprintf(stderr, "%d failures\n", fails); return 1; }
     puts("rewindanim_test: ok");
     return 0;

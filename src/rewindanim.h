@@ -156,54 +156,47 @@ static inline void RewindAnim_Step(RewindAnim *a, bool rewinding, float dt)
     }
 }
 
-/* Thumbnail strip: the selected frame sits at cx; the thumbnail taken `slotFrame` (of `frame`
- * recorded frames, one every `stride`) lies to its left, one step (width + gap) per stride, so the
- * strip slides as the game goes back. A slot from the future (rewound past) slides on under the
- * selected frame and is gone once fully under it (REWIND_STRIP_OFF: far off screen). */
+/* Thumbnail strip: the selected (live) frame sits at cx; the thumbnails Mednafen took earlier lie to
+ * its left, one step (width + gap) per `stride` frames back, so the strip slides right while rewinding
+ * (a thumbnail merges into the selected frame when the game reaches it) and left while fast-forwarding
+ * (a new one comes out from under it). Thumbnails ahead of the frame are not shown (REWIND_STRIP_OFF). */
 #define REWIND_STRIP_OFF (-1.0e9f)
-/* A tap's one-thumbnail step: the strip moves one slot in this long, linear, like the games grid's
- * slot change (MOSAIC_SCALE_VEL 3.6/s over 1 -> 1.18 = 0.05 s), without its grow / shrink. */
-#define REWIND_SNAP_SEC 0.05f
-/* The frame the strip is drawn at during a step from `from` to `to`, `t` seconds in. */
-static inline float RewindStrip_SnapFrame(int from, int to, float t)
+#define REWIND_STRIP_SLOTS 3.0f  /* 3 past thumbnails; they fade out over one more step */
+static inline float RewindStrip_Slot(float frame, int slotFrame, int stride)
 {
-    float u = t / REWIND_SNAP_SEC;
-    if (u > 1.0f) u = 1.0f;
-    return (float)from + (float)(to - from) * u;
+    return (frame - (float)slotFrame) / (float)stride;   /* steps left of the centre */
 }
 static inline float RewindStrip_X(float cx, float step, float frame, int slotFrame, int stride)
 {
-    float d = frame - (float)slotFrame;
-    if (d <= (float)-stride) return REWIND_STRIP_OFF;
-    return cx - step * (1.0f + d / (float)stride);
+    float p = RewindStrip_Slot(frame, slotFrame, stride);
+    if (p < 0.0f || p >= REWIND_STRIP_SLOTS + 1.0f) return REWIND_STRIP_OFF;
+    return cx - step * p;
+}
+/* Opacity of a thumbnail `p` steps left: fading in once it is half out from under the selected frame,
+ * opaque at one step, then fading toward REWIND_STRIP_SLOTS + 1 steps. */
+static inline float RewindStrip_Alpha(float p)
+{
+    if (p <= 0.0f || p >= REWIND_STRIP_SLOTS + 1.0f) return 0.0f;
+    if (p < 1.0f) return p <= 0.5f ? 0.0f : (p - 0.5f) * 2.0f;   /* hidden while mostly under it */
+    return 1.0f - (p - 1.0f) / REWIND_STRIP_SLOTS;
 }
 
-/* Fast forward: the strip mirrored. A thumbnail enters `lead` steps right of cx when it is taken and
- * slides left one step per stride, on under the selected frame, gone once fully under it. */
-static inline float RewindStripFF_X(float cx, float step, float frame, int slotFrame, int stride, float lead)
+/* A tap's one-thumbnail step: the strip moves one slot like the system row's slot change
+ * (SYS_ROW_SCROLL_SEC = 15 frames at 60 fps, cubic ease-in-out), about as long as Mednafen takes to
+ * run the 60 frames at fast-forward speed. */
+#define REWIND_SNAP_SEC (15.0f / 60.0f)
+static inline float RewindStrip_Ease(float u)
 {
-    float d = frame - (float)slotFrame;
-    float p = lead - d / (float)stride;
-    if (d < 0.0f || p < 0.0f) return REWIND_STRIP_OFF;
-    return cx + step * p;
+    if (u <= 0.0f) return 0.0f;
+    if (u >= 1.0f) return 1.0f;
+    if (u < 0.5f) return 4.0f * u * u * u;
+    float t = -2.0f * u + 2.0f;
+    return 1.0f - t * t * t * 0.5f;
 }
-
-/* Paused: the selected frame and the 2 game frames on each side of it, slot `n` (-2..2) at cx + n steps,
- * moved by `shift` slots while a tap's step slides them (RewindStrip_SnapFrame(0, -/+1, t)). */
-#define REWIND_NEAR_FADE 3.0f   /* thumbnails fade out over this many steps from the centre (half opaque at 2) */
-static inline float RewindStrip_NearX(float cx, float step, int n, float shift)
+/* The frame the strip is drawn at during a step from `from` to `to`, `t` seconds in. */
+static inline float RewindStrip_SnapFrame(int from, int to, float t)
 {
-    return cx + step * ((float)n + shift);
-}
-
-/* Opacity by distance from the centre: the thumbnails next to the selected frame are opaque, those
- * farther out fade, to 0 at `half` (REWIND_NEAR_FADE steps). */
-static inline float RewindStrip_EdgeAlpha(float x, float cx, float step, float half)
-{
-    float dist = fabsf(x - cx);
-    if (half <= step) return 1.0f;
-    float a = 1.0f - (dist - step) / (half - step);
-    return a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
+    return (float)from + (float)(to - from) * RewindStrip_Ease(t / REWIND_SNAP_SEC);
 }
 
 #endif

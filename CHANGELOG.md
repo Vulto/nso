@@ -8,20 +8,21 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
   Switch Online: a tap of ZL or ZR (Backspace or Insert on the keyboard) opens
   it with the game paused; inside, hold ZL / Backspace to rewind and ZR /
   Insert to fast forward (releasing pauses again), tap them to step one
-  game frame back or forward, and B (pad or keyboard)
-  closes it and resumes the game. Holding them during play does nothing. While
-  paused the strip shows 5 frames, one game frame apart: the current one in the
-  middle, the 2 before it and the 2 after it (Mednafen plays them ahead with no
-  input and puts the game back), the outer ones faded; a tap slides it one slot
-  in 0.05 s. While holding, the per-second thumbnails slide by: rewind frames
-  come in from the left, fast-forward frames from the right. A ZL + ZR tap still opens the
+  thumbnail back or forward (the strip slides one slot in 0.25 s, eased like the
+  system row), and B (pad or keyboard) closes it and resumes the game. Holding
+  them during play does nothing. The strip shows the current frame and the 3
+  thumbnails before it on its left, the farther ones faded; they slide right
+  while rewinding and left while fast-forwarding. The live picture is copied
+  only when Mednafen is not writing it (no torn frames). A ZL + ZR tap still opens the
   Suspend Menu (Home on the keyboard). Captions: "ZL+ZR Suspend Menu  ZL
   Rewind  ZR Fast forward" in play, "Hold ZL Rewind  Hold ZR Fast forward
   B Back" inside. Mednafen's rewind, fast-forward and pause commands move to
   F13-F15, which NSO presses; needs the patched Mednafen (shared-file
-  `fastforward`, `paused`, `stop_at` and near-frame fields, version 4). Mednafen
-  also keeps the frame shown last before going forward again after a rewind, so
-  its history no longer skips that frame.
+  `fastforward`, `paused` and `stop_at` fields; `seq` is odd while a frame is
+  being written; no frame skipping during a step). Mednafen's rewind history no
+  longer skips the frame shown last when the game goes forward after a rewind.
+  Run-ahead previews of the next frames are kept in the code but off
+  (NSO_RUNAHEAD).
 - "Show controls in game" is on by default (a saved choice is kept).
 
 ### 0.2.1 (not tagged yet)
