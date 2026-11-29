@@ -172,4 +172,20 @@ static inline float RewindStrip_Alpha(int frame, int slotFrame, int stride)
     return a > 0.0f ? a : 0.0f;
 }
 
+/* Fast forward: the strip mirrored, moving the other way. A thumbnail enters `lead` steps right of cx
+ * when it is taken and slides left one step per stride toward the selected frame; one step from it,
+ * it fades out over half a step (as rewind's frames do on the other side). */
+static inline float RewindStripFF_X(float cx, float step, int frame, int slotFrame, int stride, float lead)
+{
+    return cx + step * (lead - (float)(frame - slotFrame) / (float)stride);
+}
+
+static inline float RewindStripFF_Alpha(int frame, int slotFrame, int stride, float lead)
+{
+    float e = (lead - 1.0f) * (float)stride - (float)(frame - slotFrame);
+    if (e >= 0.0f) return 1.0f;
+    float a = 1.0f + e / ((float)stride * 0.5f);
+    return a > 0.0f ? a : 0.0f;
+}
+
 #endif

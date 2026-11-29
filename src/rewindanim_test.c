@@ -77,6 +77,13 @@ int main(void)
     near("strip alpha past", RewindStrip_Alpha(100, 96, 12), 1.0f, 0.001f);
     near("strip alpha future", RewindStrip_Alpha(100, 103, 12), 0.5f, 0.001f);
     near("strip alpha gone", RewindStrip_Alpha(100, 110, 12), 0.0f, 0.001f);
+    /* fast forward: mirrored, entering at lead steps right and moving left as frames go by */
+    near("ff strip new", RewindStripFF_X(640, 176, 100, 100, 12, 5.0f), 640 + 176 * 5.0f, 0.01f);
+    near("ff strip older", RewindStripFF_X(640, 176, 100, 76, 12, 5.0f), 640 + 176 * 3.0f, 0.01f);
+    near("ff strip moves left", RewindStripFF_X(640, 176, 106, 100, 12, 5.0f), 640 + 176 * 4.5f, 0.01f);
+    near("ff alpha far", RewindStripFF_Alpha(100, 52, 12, 5.0f), 1.0f, 0.001f);
+    near("ff alpha near centre", RewindStripFF_Alpha(100, 49, 12, 5.0f), 0.5f, 0.001f);
+    near("ff alpha gone", RewindStripFF_Alpha(100, 40, 12, 5.0f), 0.0f, 0.001f);
 
     if (fails) { fprintf(stderr, "%d failures\n", fails); return 1; }
     puts("rewindanim_test: ok");

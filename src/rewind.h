@@ -374,19 +374,22 @@ void Rewind_Draw(Font font, const char *capHold, const char *capHoldKey, const c
         if (look.panelAlpha > 0.003f)
             DrawRectangle(0, (int)top, (int)W, (int)(H - top) + 1,
                           Fade((Color){ REWIND_PANEL_GRAY, REWIND_PANEL_GRAY, REWIND_PANEL_GRAY, 255 }, look.panelAlpha));
-        /* thumbnails: the selected (live) frame centred, every frame that can go back to its left */
+        /* thumbnails: the selected (live) frame centred, every frame that can go back to its left
+         * (fast forward: mirrored, the frames come in from the right) */
         if (look.thumbAlpha > 0.003f) {
             float th = REWIND_THUMB_H * k * look.thumbScale, tw = th * aspect;
             float step = tw + REWIND_GAP * k, cx = W * 0.5f, ty = top + REWIND_THUMB_DY * k;
             const uint8_t *base = (const uint8_t *)rw.map + RW_HEAD;
             int frame = (int)s->frame, stride = (int)s->stride ? (int)s->stride : 60;
+            float lead = ceilf((cx + tw * 0.5f) / step);   /* fast forward: enter off the right edge */
             for (int i = 0; i < RW_SLOTS; i++) {
                 uint32_t sf = s->slot_frame[i];
                 if (!sf || (int)sf > frame + stride || frame - (int)sf >= (int)s->maxhist) continue;
-                float tx = RewindStrip_X(cx, step, frame, (int)sf, stride) - tw * 0.5f;
+                float tx = (rw.ffMode ? RewindStripFF_X(cx, step, frame, (int)sf, stride, lead)
+                                      : RewindStrip_X(cx, step, frame, (int)sf, stride)) - tw * 0.5f;
                 if (tx + tw < 0.0f || tx > W) continue;
-                /* fast forward: nothing was rewound past, so no slot fades */
-                float a = (rw.ffMode ? 1.0f : RewindStrip_Alpha(frame, (int)sf, stride)) * look.thumbAlpha * 0.7f;
+                float a = (rw.ffMode ? RewindStripFF_Alpha(frame, (int)sf, stride, lead)
+                                     : RewindStrip_Alpha(frame, (int)sf, stride)) * look.thumbAlpha * 0.7f;
                 if (a <= 0.003f) continue;
                 if (rw.slotLoaded[i] != sf) {
                     UpdateTextureRec(rw.slotTex[i], (Rectangle){ 0, 0, (float)s->w, (float)s->h },
