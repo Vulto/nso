@@ -440,11 +440,11 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
                 /* both sides: the rewind strip on the left (frames enter from the left while rewinding),
                  * the fast-forward strip on the right (frames enter from the right while fast-forwarding) */
                 for (int side = 0; side < 2; side++) {
-                    float tx = (side ? RewindStripFF_X(cx, step, frame, (int)sf, stride, lead)
-                                     : RewindStrip_X(cx, step, frame, (int)sf, stride)) - tw * 0.5f;
+                    float mx = side ? RewindStripFF_X(cx, step, frame, (int)sf, stride, lead)
+                                    : RewindStrip_X(cx, step, frame, (int)sf, stride);
+                    float tx = mx - tw * 0.5f;
                     if (tx + tw < 0.0f || tx > W) continue;
-                    float a = (side ? RewindStripFF_Alpha(frame, (int)sf, stride, lead)
-                                    : RewindStrip_Alpha(frame, (int)sf, stride)) * look.thumbAlpha * 0.7f;
+                    float a = RewindStrip_EdgeAlpha(mx, cx, step, W * 0.5f) * look.thumbAlpha;
                     if (a <= 0.003f) continue;
                     if (rw.slotLoaded[i] != sf) {
                         UpdateTextureRec(rw.slotTex[i], (Rectangle){ 0, 0, (float)s->w, (float)s->h },

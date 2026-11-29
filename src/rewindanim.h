@@ -157,35 +157,34 @@ static inline void RewindAnim_Step(RewindAnim *a, bool rewinding, float dt)
 }
 
 /* Thumbnail strip: the selected frame sits at cx; the thumbnail taken `slotFrame` (of `frame`
- * recorded frames, one every `stride`) lies to its left, one step (width + gap) per stride, so the
- * strip scrolls as the game goes back. Slots from the future (rewound past) fade out. */
+ * recorded frames, one every `stride`) lies to its left, one whole step (width + gap) per full stride
+ * of age, so the strip snaps from one place to the next as the game goes back. Slots from the
+ * future (rewound past) are not shown: they return far off screen (REWIND_STRIP_OFF). */
+#define REWIND_STRIP_OFF (-1.0e9f)
 static inline float RewindStrip_X(float cx, float step, int frame, int slotFrame, int stride)
 {
-    return cx - step * (1.0f + (float)(frame - slotFrame) / (float)stride);
+    int d = frame - slotFrame;
+    if (d < 0) return REWIND_STRIP_OFF;
+    return cx - step * (1.0f + (float)(d / stride));
 }
 
-static inline float RewindStrip_Alpha(int frame, int slotFrame, int stride)
-{
-    float d = (float)(frame - slotFrame);
-    if (d >= 0.0f) return 1.0f;
-    float a = 1.0f + d / ((float)stride * 0.5f);
-    return a > 0.0f ? a : 0.0f;
-}
-
-/* Fast forward: the strip mirrored, moving the other way. A thumbnail enters `lead` steps right of cx
- * when it is taken and slides left one step per stride toward the selected frame; one step from it,
- * it fades out over half a step (as rewind's frames do on the other side). */
+/* Fast forward: the strip mirrored. A thumbnail enters `lead` steps right of cx when it is taken and
+ * snaps one step left per full stride of age toward the selected frame; one step from it, it is gone. */
 static inline float RewindStripFF_X(float cx, float step, int frame, int slotFrame, int stride, float lead)
 {
-    return cx + step * (lead - (float)(frame - slotFrame) / (float)stride);
+    int d = frame - slotFrame, n = d / stride;
+    if (d < 0 || (float)n > lead - 1.0f) return REWIND_STRIP_OFF;
+    return cx + step * (lead - (float)n);
 }
 
-static inline float RewindStripFF_Alpha(int frame, int slotFrame, int stride, float lead)
+/* Opacity by distance from the centre: the thumbnails next to the selected frame are opaque, those
+ * farther out fade, to 0 at `half` (half the screen width). */
+static inline float RewindStrip_EdgeAlpha(float x, float cx, float step, float half)
 {
-    float e = (lead - 1.0f) * (float)stride - (float)(frame - slotFrame);
-    if (e >= 0.0f) return 1.0f;
-    float a = 1.0f + e / ((float)stride * 0.5f);
-    return a > 0.0f ? a : 0.0f;
+    float dist = fabsf(x - cx);
+    if (half <= step) return 1.0f;
+    float a = 1.0f - (dist - step) / (half - step);
+    return a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
 }
 
 #endif
