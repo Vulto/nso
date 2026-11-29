@@ -82,6 +82,9 @@ static struct {
                         3 / 4 a one-thumbnail step back / forward (tapped) */
     int inDir;       /* the trigger or key pressed while paused, not yet a hold: 1 rewind, 2 fast forward */
     bool stepRan;    /* the step's game ran (Mednafen unpaused) */
+    bool snap;       /* the strip is drawn at the step's snap position (stepFrom -> stepTo) */
+    int stepFrom, stepTo;
+    float snapT;
     float pauseCool, pauseDown, inT, stepT;
     char shmPath[1300], menuDir[1200];
     void *map;
@@ -136,6 +139,7 @@ static void Rewind_KeysUp(void)
     rw.gestBoth = false;
     rw.run = 0;
     rw.inDir = 0;
+    rw.snap = false;
     if (rw.shm) rw.shm->stop_at = 0;
 }
 
@@ -288,10 +292,12 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
          * paused) closes */
         if (rw.run >= 3) {   /* a step: done once Mednafen paused itself at stop_at */
             rw.stepT += dt;
+            rw.snapT += dt;
             if (!rw.shm->paused) rw.stepRan = true;
             bool stuck = rw.stepT > 2.0f || (rw.run == 3 && rw.stepRan && rw.shm->history == 0);
             if ((rw.stepRan && rw.shm->paused) || stuck) { rw.shm->stop_at = 0; rw.run = 0; }
         } else if (rw.run == 0) {
+            rw.snap = false;
             int dir = rwIn && !ffIn ? 1 : ffIn && !rwIn ? 2 : 0;
             if (dir) {
                 if (rw.inDir != dir) { rw.inDir = dir; rw.inT = 0.0f; }
@@ -307,6 +313,10 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
                 }
                 rw.inDir = 0;
                 if (to > 0 && to != f) {
+                    rw.stepFrom = f;
+                    rw.stepTo = to;
+                    rw.snapT = 0.0f;
+                    rw.snap = true;
                     rw.shm->stop_at = (uint32_t)to;
                     rw.run = to < f ? 3 : 4;
                     rw.stepT = 0.0f;
@@ -469,6 +479,8 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
             float step = tw + REWIND_GAP * k, cx = W * 0.5f, ty = top + REWIND_THUMB_DY * k;
             const uint8_t *base = (const uint8_t *)rw.map + RW_HEAD;
             int frame = (int)s->frame, stride = (int)s->stride ? (int)s->stride : 60;
+            /* a tap's step: the strip snaps to the target in REWIND_SNAP_SEC while the game catches up */
+            float sframe = rw.snap ? RewindStrip_SnapFrame(rw.stepFrom, rw.stepTo, rw.snapT) : (float)frame;
             float lead = ceilf((cx + tw * 0.5f) / step);   /* fast forward: enter off the right edge */
             for (int i = 0; i < RW_SLOTS; i++) {
                 uint32_t sf = s->slot_frame[i];
@@ -476,8 +488,8 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
                 /* both sides: the rewind strip on the left (frames enter from the left while rewinding),
                  * the fast-forward strip on the right (frames enter from the right while fast-forwarding) */
                 for (int side = 0; side < 2; side++) {
-                    float mx = side ? RewindStripFF_X(cx, step, frame, (int)sf, stride, lead)
-                                    : RewindStrip_X(cx, step, frame, (int)sf, stride);
+                    float mx = side ? RewindStripFF_X(cx, step, sframe, (int)sf, stride, lead)
+                                    : RewindStrip_X(cx, step, sframe, (int)sf, stride);
                     float tx = mx - tw * 0.5f;
                     if (tx + tw < 0.0f || tx > W) continue;
                     float a = RewindStrip_EdgeAlpha(mx, cx, step, W * 0.5f) * look.thumbAlpha;

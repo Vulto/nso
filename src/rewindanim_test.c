@@ -77,6 +77,10 @@ int main(void)
     near("strip older", RewindStrip_X(640, 176, 100, 84, 12), 640 - 176 * 2.0f - 176 * 4.0f / 12.0f, 0.01f);
     near("strip future under centre", RewindStrip_X(640, 176, 100, 106, 12), 640 - 176 * 0.5f, 0.01f);
     near("strip future gone", RewindStrip_X(640, 176, 100, 112, 12), REWIND_STRIP_OFF, 1.0f);
+    /* a tap: the strip reaches the step's target in REWIND_SNAP_SEC, linearly, then stays there */
+    near("snap start", RewindStrip_SnapFrame(120, 60, 0.0f), 120.0f, 0.001f);
+    near("snap half", RewindStrip_SnapFrame(120, 60, REWIND_SNAP_SEC * 0.5f), 90.0f, 0.001f);
+    near("snap done", RewindStrip_SnapFrame(120, 60, 1.0f), 60.0f, 0.001f);
     /* fast forward: mirrored, entering at lead steps right and sliding left */
     near("ff strip new", RewindStripFF_X(640, 176, 100, 100, 12, 5.0f), 640 + 176 * 5.0f, 0.01f);
     near("ff strip older", RewindStripFF_X(640, 176, 100, 76, 12, 5.0f), 640 + 176 * 3.0f, 0.01f);

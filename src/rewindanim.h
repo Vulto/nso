@@ -161,20 +161,30 @@ static inline void RewindAnim_Step(RewindAnim *a, bool rewinding, float dt)
  * strip slides as the game goes back. A slot from the future (rewound past) slides on under the
  * selected frame and is gone once fully under it (REWIND_STRIP_OFF: far off screen). */
 #define REWIND_STRIP_OFF (-1.0e9f)
-static inline float RewindStrip_X(float cx, float step, int frame, int slotFrame, int stride)
+/* A tap's one-thumbnail step: the strip moves one slot in this long, linear, like the games grid's
+ * slot change (MOSAIC_SCALE_VEL 3.6/s over 1 -> 1.18 = 0.05 s), without its grow / shrink. */
+#define REWIND_SNAP_SEC 0.05f
+/* The frame the strip is drawn at during a step from `from` to `to`, `t` seconds in. */
+static inline float RewindStrip_SnapFrame(int from, int to, float t)
 {
-    int d = frame - slotFrame;
-    if (d <= -stride) return REWIND_STRIP_OFF;
-    return cx - step * (1.0f + (float)d / (float)stride);
+    float u = t / REWIND_SNAP_SEC;
+    if (u > 1.0f) u = 1.0f;
+    return (float)from + (float)(to - from) * u;
+}
+static inline float RewindStrip_X(float cx, float step, float frame, int slotFrame, int stride)
+{
+    float d = frame - (float)slotFrame;
+    if (d <= (float)-stride) return REWIND_STRIP_OFF;
+    return cx - step * (1.0f + d / (float)stride);
 }
 
 /* Fast forward: the strip mirrored. A thumbnail enters `lead` steps right of cx when it is taken and
  * slides left one step per stride, on under the selected frame, gone once fully under it. */
-static inline float RewindStripFF_X(float cx, float step, int frame, int slotFrame, int stride, float lead)
+static inline float RewindStripFF_X(float cx, float step, float frame, int slotFrame, int stride, float lead)
 {
-    int d = frame - slotFrame;
-    float p = lead - (float)d / (float)stride;
-    if (d < 0 || p < 0.0f) return REWIND_STRIP_OFF;
+    float d = frame - (float)slotFrame;
+    float p = lead - d / (float)stride;
+    if (d < 0.0f || p < 0.0f) return REWIND_STRIP_OFF;
     return cx + step * p;
 }
 
