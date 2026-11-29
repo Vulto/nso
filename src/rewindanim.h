@@ -188,8 +188,16 @@ static inline float RewindStripFF_X(float cx, float step, float frame, int slotF
     return cx + step * p;
 }
 
+/* Paused: the selected frame and the 2 game frames on each side of it, slot `n` (-2..2) at cx + n steps,
+ * moved by `shift` slots while a tap's step slides them (RewindStrip_SnapFrame(0, -/+1, t)). */
+#define REWIND_NEAR_FADE 3.0f   /* thumbnails fade out over this many steps from the centre (half opaque at 2) */
+static inline float RewindStrip_NearX(float cx, float step, int n, float shift)
+{
+    return cx + step * ((float)n + shift);
+}
+
 /* Opacity by distance from the centre: the thumbnails next to the selected frame are opaque, those
- * farther out fade, to 0 at `half` (half the screen width). */
+ * farther out fade, to 0 at `half` (REWIND_NEAR_FADE steps). */
 static inline float RewindStrip_EdgeAlpha(float x, float cx, float step, float half)
 {
     float dist = fabsf(x - cx);

@@ -4,14 +4,14 @@
  * commands sit on F13 / F14 / F15 (launch.h), which NSO presses with XTest. A tap of ZL or ZR on the
  * pad, or of Backspace or Insert on the keyboard (read with XQueryKeymap; the emulator does not act on
  * them), opens the rewind screen with the game paused; inside it, holding ZL / Backspace rewinds and
- * holding ZR / Insert fast-forwards, releasing pauses again; a tap steps one thumbnail back or forward
- * (to the next thumbnail's frame, at fast-forward speed, Mednafen stopping there by itself: stop_at),
- * and B (pad or keyboard) closes it and
+ * holding ZR / Insert fast-forwards, releasing pauses again; a tap steps one game frame back or forward
+ * (Mednafen stopping there by itself: stop_at), and B (pad or keyboard) closes it and
  * resumes the game once B is released. Holding them during play does nothing. A tap of ZL+ZR opens
  * the Suspend Menu, as on Switch Online. A small patch in the Mednafen tree
  * (src/drivers/main.cpp, NSO_REWIND_SHM) publishes every emulated frame, the number of frames
- * that can still be rewound, whether the game is paused, and a thumbnail of the game
- * every second (60 frames) to a shared file. While the screen is open NSO hides the emulator's window
+ * that can still be rewound, whether the game is paused, a thumbnail of the game every second (60
+ * frames) and, while paused, the 2 frames before and after the shown one (the 2 ahead run ahead with no
+ * input, then the game state is put back) to a shared file. While the screen is open NSO hides the emulator's window
  * (X Shape: it keeps the keyboard focus), draws the live frame itself, shrunk over the gray panel
  * with the thumbnail strip, per rewindanim.h.
  * With "Show controls in game" a black caption bar is drawn over the bottom edge of the game (the
@@ -63,7 +63,7 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
 #undef Font
 
 enum { RW_MAGIC = 0x3157524E, RW_FW = 256, RW_FH = 240, RW_SLOTS = 64, RW_HEAD = 4096,
-       RW_FRAME_BYTES = RW_FW * RW_FH * 4, RW_HOLD_MS = 250,
+       RW_FRAME_BYTES = RW_FW * RW_FH * 4, RW_HOLD_MS = 250, RW_NEAR = 4,
        RW_KC_REWIND = 191, RW_KC_FF = 192, RW_KC_PAUSE = 193 };   /* X keycodes of F13-F15 (evdev) */
 typedef struct {   /* same layout as Mednafen's NsoRwHeader */
     uint32_t magic, version, seq, enabled, w, h, rewinding, history, maxhist, frame, stride, nslots, head;
@@ -71,6 +71,9 @@ typedef struct {   /* same layout as Mednafen's NsoRwHeader */
     uint32_t fastforward;   /* the fast-forward key is active (0 with an older Mednafen) */
     uint32_t paused;        /* Mednafen's pause (frame advance) holds the game (version 2) */
     uint32_t stop_at;       /* written by NSO: Mednafen pauses when frame reaches it (version 3) */
+    uint32_t rewound_last;  /* the shown frame came from a rewind (version 4) */
+    uint32_t near_seq;      /* bumped once the near frames are new */
+    uint32_t near_valid;    /* bit i: near frame i is there (0 = 2 back, 1 = 1 back, 2 = 1 ahead, 3 = 2 ahead) */
 } RewindShm;
 
 static struct {
@@ -79,12 +82,14 @@ static struct {
     bool open;       /* the rewind screen is open */
     bool holdPause;  /* closed with B: the game stays paused until B is released */
     int run;         /* inside the screen: 0 paused, 1 / 2 rewinding / fast-forwarding (held),
-                        3 / 4 a one-thumbnail step back / forward (tapped) */
+                        3 / 4 a one-frame step back / forward (tapped) */
     int inDir;       /* the trigger or key pressed while paused, not yet a hold: 1 rewind, 2 fast forward */
     bool stepRan;    /* the step's game ran (Mednafen unpaused) */
-    bool snap;       /* the strip is drawn at the step's snap position (stepFrom -> stepTo) */
-    int stepFrom, stepTo;
+    bool snap;       /* a tap's step: the strip slides one slot (snapDir) and stays frozen until the new frames are in */
+    int snapDir;     /* -1: the strip moves left (a step forward), 1: right (a step back) */
     float snapT;
+    bool nearOk;     /* the near textures hold the frames around nearFrame */
+    uint32_t nearSeen, nearFrame, nearValid, stepNearSeq;
     float pauseCool, pauseDown, inT, stepT;
     char shmPath[1300], menuDir[1200];
     void *map;
@@ -93,7 +98,7 @@ static struct {
     Display *dpy;
     Window child;
     RewindAnim anim;
-    Texture2D liveTex, slotTex[RW_SLOTS];
+    Texture2D liveTex, slotTex[RW_SLOTS], nearTex[RW_NEAR];
     uint32_t slotLoaded[RW_SLOTS], seenSeq;
     float gestT, retry, startT, pressAlpha;
     int picX, picY, picW, picH;
@@ -150,8 +155,8 @@ static bool Rewind_KeyDown(const char keys[32], KeySym sym)
     return c && (keys[c >> 3] & (1 << (c & 7)));
 }
 
-/* A Mednafen that publishes its pause state (shared file version 2). */
-static bool Rewind_CanPause(void) { return rw.shm && rw.shm->version >= 3; }
+/* A Mednafen that publishes its pause state, stops at a frame and makes the near frames (version 4). */
+static bool Rewind_CanPause(void) { return rw.shm && rw.shm->version >= 4; }
 
 /* Brings Mednafen's pause to `want`: one press of its pause key (held a few frames so Mednafen sees it),
  * then a wait for the shared file to show the new state before trying again. */
@@ -174,6 +179,7 @@ static void Rewind_Unload(void)
     if (rw.texOk) {
         UnloadTexture(rw.liveTex);
         for (int i = 0; i < RW_SLOTS; i++) UnloadTexture(rw.slotTex[i]);
+        for (int i = 0; i < RW_NEAR; i++) UnloadTexture(rw.nearTex[i]);
         rw.texOk = false;
     }
 }
@@ -218,7 +224,7 @@ static void Rewind_Open(void)
     if (!rw.map) {
         int fd = open(rw.shmPath, O_RDWR);   /* read-write: NSO sets stop_at */
         struct stat st;
-        size_t want = RW_HEAD + (size_t)RW_FRAME_BYTES * (1 + RW_SLOTS);
+        size_t want = RW_HEAD + (size_t)RW_FRAME_BYTES * (1 + RW_SLOTS + RW_NEAR);
         if (fd >= 0 && fstat(fd, &st) == 0 && (size_t)st.st_size >= want) {
             void *m = mmap(NULL, want, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
             if (m != MAP_FAILED) {
@@ -246,6 +252,12 @@ static void Rewind_Textures(void)
     Image img = GenImageColor(RW_FW, RW_FH, BLACK);
     rw.liveTex = LoadTextureFromImage(img);
     for (int i = 0; i < RW_SLOTS; i++) rw.slotTex[i] = LoadTextureFromImage(img);
+    for (int i = 0; i < RW_NEAR; i++) {
+        rw.nearTex[i] = LoadTextureFromImage(img);
+        SetTextureFilter(rw.nearTex[i], TEXTURE_FILTER_BILINEAR);
+    }
+    rw.nearOk = false;
+    rw.nearSeen = 0;
     UnloadImage(img);
     rw.texOk = true;
     memset(rw.slotLoaded, 0, sizeof(rw.slotLoaded));
@@ -288,35 +300,35 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
             rw.gestBoth = false;
         }
     } else {
-        /* inside: hold to rewind / fast-forward, release to pause; a tap steps one thumbnail; B (while
+        /* inside: hold to rewind / fast-forward, release to pause; a tap steps one game frame; B (while
          * paused) closes */
-        if (rw.run >= 3) {   /* a step: done once Mednafen paused itself at stop_at */
-            rw.stepT += dt;
+        if (rw.snap) {
             rw.snapT += dt;
+            rw.stepT += dt;
+        }
+        if (rw.run >= 3) {   /* a step: done once Mednafen paused itself at stop_at */
             if (!rw.shm->paused) rw.stepRan = true;
             bool stuck = rw.stepT > 2.0f || (rw.run == 3 && rw.stepRan && rw.shm->history == 0);
             if ((rw.stepRan && rw.shm->paused) || stuck) { rw.shm->stop_at = 0; rw.run = 0; }
+        } else if (rw.run == 0 && rw.snap) {   /* the step is done: the strip unfreezes once the frames around it are in */
+            if ((rw.shm->near_seq != rw.stepNearSeq && rw.snapT >= REWIND_SNAP_SEC) || rw.stepT > 2.0f) rw.snap = false;
         } else if (rw.run == 0) {
-            rw.snap = false;
             int dir = rwIn && !ffIn ? 1 : ffIn && !rwIn ? 2 : 0;
             if (dir) {
                 if (rw.inDir != dir) { rw.inDir = dir; rw.inT = 0.0f; }
                 rw.inT += dt;
                 if (rw.inT * 1000.0f >= (float)RW_HOLD_MS) { rw.run = dir; rw.inDir = 0; }
-            } else if (rw.inDir) {   /* released before RW_HOLD_MS: one thumbnail back / forward */
-                int f = (int)rw.shm->frame, st = (int)rw.shm->stride ? (int)rw.shm->stride : 60, to;
-                if (rw.inDir == 1) {
-                    to = ((f - 1) / st) * st;
-                    if (to < f - (int)rw.shm->history) to = f - (int)rw.shm->history;
-                } else {
-                    to = (f / st + 1) * st;
-                }
+            } else if (rw.inDir) {   /* released before RW_HOLD_MS: one game frame back / forward */
+                /* right after forward play Mednafen's first rewound frame shows the same picture again */
+                int f = (int)rw.shm->frame, back = rw.shm->rewound_last ? 1 : 2, to;
+                if (rw.inDir == 1) to = (int)rw.shm->history >= back ? f - back : f;
+                else to = f + 1;
                 rw.inDir = 0;
                 if (to > 0 && to != f) {
-                    rw.stepFrom = f;
-                    rw.stepTo = to;
+                    rw.snapDir = to < f ? 1 : -1;
                     rw.snapT = 0.0f;
                     rw.snap = true;
+                    rw.stepNearSeq = rw.shm->near_seq;
                     rw.shm->stop_at = (uint32_t)to;
                     rw.run = to < f ? 3 : 4;
                     rw.stepT = 0.0f;
@@ -353,10 +365,23 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
     if (RewindAnim_Active(&rw.anim) && rw.shm && rw.texOk) {
         const uint8_t *base = (const uint8_t *)rw.map + RW_HEAD;
         uint32_t seq = __atomic_load_n(&rw.shm->seq, __ATOMIC_ACQUIRE);
-        if (seq != rw.seenSeq) {
+        if (seq != rw.seenSeq && !rw.snap) {   /* a step's snap slides the pictures it started with */
             rw.seenSeq = seq;
             if (rw.shm->w && rw.shm->h)   /* packed rows of the frame's own width */
                 UpdateTextureRec(rw.liveTex, (Rectangle){ 0, 0, (float)rw.shm->w, (float)rw.shm->h }, base);
+            rw.nearOk = false;
+        }
+        /* the 2 frames before and after the shown one, made by Mednafen while paused */
+        uint32_t nseq = __atomic_load_n(&rw.shm->near_seq, __ATOMIC_ACQUIRE);
+        if (nseq != rw.nearSeen && !rw.snap && rw.shm->paused) {
+            rw.nearSeen = nseq;
+            rw.nearValid = rw.shm->near_valid;
+            rw.nearFrame = rw.shm->frame;
+            for (int i = 0; i < RW_NEAR; i++)
+                if (rw.nearValid & (1u << i) && rw.shm->w && rw.shm->h)
+                    UpdateTextureRec(rw.nearTex[i], (Rectangle){ 0, 0, (float)rw.shm->w, (float)rw.shm->h },
+                                     base + (size_t)RW_FRAME_BYTES * (1 + RW_SLOTS + i));
+            rw.nearOk = true;
         }
     }
 }
@@ -367,8 +392,9 @@ bool Rewind_LiveFrame(Texture2D *tex, Rectangle *src)
     Rewind_Textures();
     const uint8_t *base = (const uint8_t *)rw.map + RW_HEAD;
     uint32_t seq = __atomic_load_n(&rw.shm->seq, __ATOMIC_ACQUIRE);
-    if (seq != rw.seenSeq) {
+    if (seq != rw.seenSeq && !rw.snap) {
         rw.seenSeq = seq;
+        rw.nearOk = false;
         UpdateTextureRec(rw.liveTex, (Rectangle){ 0, 0, (float)rw.shm->w, (float)rw.shm->h }, base);
     }
     *tex = rw.liveTex;
@@ -472,41 +498,51 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
         if (look.panelAlpha > 0.003f)
             DrawRectangle(0, (int)top, (int)W, (int)(H - top) + 1,
                           Fade((Color){ REWIND_PANEL_GRAY, REWIND_PANEL_GRAY, REWIND_PANEL_GRAY, 255 }, look.panelAlpha));
-        /* thumbnails: the selected (live) frame centred, every frame that can go back to its left,
-         * and the same frames mirrored on its right, coming in from the right edge */
+        /* thumbnails: 5 at most, the selected (live) frame centred, faded farther out. Paused: the 2 frames
+         * before and after it, one game frame apart (Mednafen's near frames); a tap slides them one slot in
+         * REWIND_SNAP_SEC. Held: the thumbnails Mednafen takes every `stride` frames slide by, rewinding
+         * from the left, fast-forwarding from the right. */
         if (look.thumbAlpha > 0.003f) {
             float th = REWIND_THUMB_H * k * look.thumbScale, tw = th * aspect;
             float step = tw + REWIND_GAP * k, cx = W * 0.5f, ty = top + REWIND_THUMB_DY * k;
+            float half = REWIND_NEAR_FADE * step;
             const uint8_t *base = (const uint8_t *)rw.map + RW_HEAD;
             int frame = (int)s->frame, stride = (int)s->stride ? (int)s->stride : 60;
-            /* a tap's step: the strip snaps to the target in REWIND_SNAP_SEC while the game catches up */
-            float sframe = rw.snap ? RewindStrip_SnapFrame(rw.stepFrom, rw.stepTo, rw.snapT) : (float)frame;
-            float lead = ceilf((cx + tw * 0.5f) / step);   /* fast forward: enter off the right edge */
-            for (int i = 0; i < RW_SLOTS; i++) {
-                uint32_t sf = s->slot_frame[i];
-                if (!sf || (int)sf > frame + stride || frame - (int)sf >= (int)s->maxhist) continue;
-                /* both sides: the rewind strip on the left (frames enter from the left while rewinding),
-                 * the fast-forward strip on the right (frames enter from the right while fast-forwarding) */
-                for (int side = 0; side < 2; side++) {
-                    float mx = side ? RewindStripFF_X(cx, step, sframe, (int)sf, stride, lead)
-                                    : RewindStrip_X(cx, step, sframe, (int)sf, stride);
-                    float tx = mx - tw * 0.5f;
-                    if (tx + tw < 0.0f || tx > W) continue;
-                    float a = RewindStrip_EdgeAlpha(mx, cx, step, W * 0.5f) * look.thumbAlpha;
+            bool nearDraw = rw.nearOk && (rw.snap || rw.nearFrame == (uint32_t)frame);
+            float shift = rw.snap ? RewindStrip_SnapFrame(0, rw.snapDir, rw.snapT) : 0.0f;
+            if (nearDraw) {
+                for (int n = -2; n <= 2; n++) {
+                    int i = n < 0 ? n + 2 : n + 1;   /* near frame index */
+                    if (n && !(rw.nearValid & (1u << i))) continue;
+                    float mx = RewindStrip_NearX(cx, step, n, shift);
+                    float a = RewindStrip_EdgeAlpha(mx, cx, step, half) * look.thumbAlpha;
                     if (a <= 0.003f) continue;
-                    if (rw.slotLoaded[i] != sf) {
-                        UpdateTextureRec(rw.slotTex[i], (Rectangle){ 0, 0, (float)s->w, (float)s->h },
-                                         base + (size_t)RW_FRAME_BYTES * (1 + i));
-                        rw.slotLoaded[i] = sf;
-                        SetTextureFilter(rw.slotTex[i], TEXTURE_FILTER_BILINEAR);
-                    }
-                    DrawTexturePro(rw.slotTex[i], src, (Rectangle){ tx, ty, tw, th }, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, a));
+                    DrawTexturePro(n ? rw.nearTex[i] : rw.liveTex, src, (Rectangle){ mx - tw * 0.5f, ty, tw, th },
+                                   (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, a));
                 }
+            } else {
+                float lead = ceilf((cx + tw * 0.5f) / step);   /* fast forward: enter off the right edge */
+                for (int i = 0; i < RW_SLOTS; i++) {
+                    uint32_t sf = s->slot_frame[i];
+                    if (!sf || (int)sf > frame + stride || frame - (int)sf >= (int)s->maxhist) continue;
+                    for (int side = 0; side < 2; side++) {
+                        float mx = side ? RewindStripFF_X(cx, step, (float)frame, (int)sf, stride, lead)
+                                        : RewindStrip_X(cx, step, (float)frame, (int)sf, stride);
+                        float a = RewindStrip_EdgeAlpha(mx, cx, step, half) * look.thumbAlpha;
+                        if (a <= 0.003f) continue;
+                        if (rw.slotLoaded[i] != sf) {
+                            UpdateTextureRec(rw.slotTex[i], (Rectangle){ 0, 0, (float)s->w, (float)s->h },
+                                             base + (size_t)RW_FRAME_BYTES * (1 + i));
+                            rw.slotLoaded[i] = sf;
+                            SetTextureFilter(rw.slotTex[i], TEXTURE_FILTER_BILINEAR);
+                        }
+                        DrawTexturePro(rw.slotTex[i], src, (Rectangle){ mx - tw * 0.5f, ty, tw, th }, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, a));
+                    }
+                }
+                DrawTexturePro(rw.liveTex, src, (Rectangle){ cx - tw * 0.5f, ty, tw, th }, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, look.thumbAlpha));
             }
             float bw = 2.0f * k;
-            Rectangle sel = { cx - tw * 0.5f, ty, tw, th };
-            DrawRectangleRec((Rectangle){ sel.x - bw, sel.y - bw, sel.width + 2 * bw, sel.height + 2 * bw }, Fade(WHITE, look.thumbAlpha));
-            DrawTexturePro(rw.liveTex, src, sel, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, look.thumbAlpha));
+            DrawRectangleLinesEx((Rectangle){ cx - tw * 0.5f - bw, ty - bw, tw + 2 * bw, th + 2 * bw }, bw, Fade(WHITE, look.thumbAlpha));
         }
     }
     if (!rw.showControls) return;

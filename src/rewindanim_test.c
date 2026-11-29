@@ -92,6 +92,12 @@ int main(void)
     near("alpha halfway", RewindStrip_EdgeAlpha(640 - 408, 640, 176, 640), 0.5f, 0.001f);
     near("alpha edge", RewindStrip_EdgeAlpha(0, 640, 176, 640), 0.0f, 0.001f);
 
+    near("near centre", RewindStrip_NearX(640, 176, 0, 0.0f), 640.0f, 0.001f);
+    near("near 2 back", RewindStrip_NearX(640, 176, -2, 0.0f), 640.0f - 352.0f, 0.001f);
+    near("near step forward half", RewindStrip_NearX(640, 176, 1, RewindStrip_SnapFrame(0, -1, REWIND_SNAP_SEC * 0.5f)), 640.0f + 88.0f, 0.001f);
+    near("near step done", RewindStrip_NearX(640, 176, 1, RewindStrip_SnapFrame(0, -1, 1.0f)), 640.0f, 0.001f);
+    near("near outer half faded", RewindStrip_EdgeAlpha(640 + 352, 640, 176, 176 * REWIND_NEAR_FADE), 0.5f, 0.001f);
+    near("near leaving gone", RewindStrip_EdgeAlpha(640 - 528, 640, 176, 176 * REWIND_NEAR_FADE), 0.0f, 0.001f);
     if (fails) { fprintf(stderr, "%d failures\n", fails); return 1; }
     puts("rewindanim_test: ok");
     return 0;
