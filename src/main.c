@@ -2489,6 +2489,7 @@ static Font rwStarGlyphFont;   /* nf-fa-star for the N64 rewind captions */
 static Font hintLetterFont;   /* X/Y at display size, drawn 1:1 like 🅐/🅑 */
 static bool hintYNerdLoaded;
 static bool hintXNerdLoaded;
+static bool hintCNerdLoaded;   /* N64 C-Up / C-Down in hintLetterFont: drawn like X/Y, at 🅐's size */
 #define FAV_HEART   0xF004  /* nf-fa-heart */
 #define FAV_HEART_O 0xF08A  /* nf-fa-heart_o */
 #define HIDE_BLOCK  0xF00AD /* nf-md-block_helper */
@@ -3459,9 +3460,17 @@ static int Hint_TextHasCp(const char *text, int want) {
     return 0;
 }
 
-/* N64 bar: same string as default, but 🅧/🅨 are drawn from hintNerdFont.
- * The status-legend Y (nf-md-alpha_y_circle) is also drawn from that font,
- * scaled and aligned to the 🅐/🅑 glyphs. */
+/* The glyph drawn from hintLetterFont (at 🅐's ink height, 1:1) for cp, or 0: the status-legend
+ * X / Y (nf-md-alpha_x/y_circle) and the N64 bar's 🅧 Details / 🅨 Move as C-Up / C-Down
+ * (nf-md-arrow_up/down_drop_circle). */
+static int Hint_LetterCp(int cp) {
+    if ((cp == HINT_NERD_Y_CIRCLE && hintYNerdLoaded) || (cp == HINT_NERD_X_CIRCLE && hintXNerdLoaded)) return cp;
+    int nerd = Hint_N64NerdCodepoint(cp);
+    return (nerd && hintCNerdLoaded) ? nerd : 0;
+}
+
+/* N64 bar: same string as default, but 🅧/🅨 are drawn as the C-Up / C-Down Nerd Font glyphs.
+ * Those and the status-legend Y (nf-md-alpha_y_circle) are sized and aligned to the 🅐/🅑 glyphs. */
 static float Hint_N64Width(Font font, const char *text, float fontSize, float spacing) {
     float w = 0.0f;
     const char *p = text;
@@ -3469,10 +3478,10 @@ static float Hint_N64Width(Font font, const char *text, float fontSize, float sp
         int sz = 0;
         int cp = GetCodepointNext(p, &sz);
         p += sz;
-        if ((cp == HINT_NERD_Y_CIRCLE && hintYNerdLoaded)
-            || (cp == HINT_NERD_X_CIRCLE && hintXNerdLoaded)) {
-            float ys = Hint_LetterCircleSize(font, cp, fontSize);
-            w += Hint_GlyphAdvance(hintLetterFont, cp, ys) + spacing;
+        int lcp = Hint_LetterCp(cp);
+        if (lcp) {
+            float ys = Hint_LetterCircleSize(font, lcp, fontSize);
+            w += Hint_GlyphAdvance(hintLetterFont, lcp, ys) + spacing;
             continue;
         }
         int nerd = Hint_N64NerdCodepoint(cp);
@@ -3491,16 +3500,16 @@ static void Hint_N64Draw(Font font, const char *text, Vector2 pos, float fontSiz
         int sz = 0;
         int cp = GetCodepointNext(p, &sz);
         p += sz;
-        if ((cp == HINT_NERD_Y_CIRCLE && hintYNerdLoaded)
-            || (cp == HINT_NERD_X_CIRCLE && hintXNerdLoaded)) {
-            float ys = Hint_LetterCircleSize(font, cp, fontSize);
+        int lcp = Hint_LetterCp(cp);
+        if (lcp) {
+            float ys = Hint_LetterCircleSize(font, lcp, fontSize);
             float aOff = StatusGlyphOffY(font, 0x1F150, fontSize);
-            float yOff = StatusGlyphOffY(hintLetterFont, cp, ys);
+            float yOff = StatusGlyphOffY(hintLetterFont, lcp, ys);
             float aH = Hint_GlyphHeight(font, 0x1F150, fontSize);
-            float yH = Hint_GlyphHeight(hintLetterFont, cp, ys);
+            float yH = Hint_GlyphHeight(hintLetterFont, lcp, ys);
             float y = pos.y + aOff - yOff + (aH - yH) * 0.5f;
-            DrawTextCodepoint(hintLetterFont, cp, (Vector2){ x, y }, ys, tint);
-            x += Hint_GlyphAdvance(hintLetterFont, cp, ys) + spacing;
+            DrawTextCodepoint(hintLetterFont, lcp, (Vector2){ x, y }, ys, tint);
+            x += Hint_GlyphAdvance(hintLetterFont, lcp, ys) + spacing;
             continue;
         }
         int nerd = Hint_N64NerdCodepoint(cp);
@@ -3514,6 +3523,44 @@ static void Hint_N64Draw(Font font, const char *text, Vector2 pos, float fontSiz
         DrawTextCodepoint(f, drawcp, (Vector2){ x, y }, fontSize, tint);
         x += Hint_GlyphAdvance(f, drawcp, fontSize) + spacing;
     }
+}
+
+/* Where Hint_N64Draw puts `want` (the source codepoint, e.g. 🅨): the centre of its ink, so a
+ * charge ring sits round the glyph actually drawn. false if the text has none. */
+static bool Hint_N64Center(Font font, const char *text, Vector2 pos, float fontSize, float spacing, float lineH,
+                           int want, Vector2 *c) {
+    float x = pos.x;
+    const char *p = text;
+    while (*p) {
+        int sz = 0;
+        int cp = GetCodepointNext(p, &sz);
+        p += sz;
+        int lcp = Hint_LetterCp(cp);
+        float adv;
+        if (lcp) {
+            float ys = Hint_LetterCircleSize(font, lcp, fontSize);
+            adv = Hint_GlyphAdvance(hintLetterFont, lcp, ys);
+            if (cp == want) {
+                int gi = GetGlyphIndex(hintLetterFont, lcp);
+                float k = ys / (float)hintLetterFont.baseSize;
+                float aOff = StatusGlyphOffY(font, 0x1F150, fontSize);
+                float aH = Hint_GlyphHeight(font, 0x1F150, fontSize);
+                c->x = x + ((float)hintLetterFont.glyphs[gi].offsetX + hintLetterFont.recs[gi].width * 0.5f) * k;
+                c->y = pos.y + aOff + aH * 0.5f;   /* drawn with its ink centred on 🅐's */
+                return true;
+            }
+        } else {
+            int nerd = Hint_N64NerdCodepoint(cp);
+            Font f = nerd ? hintNerdFont : font;
+            adv = Hint_GlyphAdvance(f, nerd ? nerd : cp, fontSize);
+            if (cp == want) {
+                *c = (Vector2){ x + adv * 0.5f, pos.y + lineH * 0.5f };
+                return true;
+            }
+        }
+        x += adv + spacing;
+    }
+    return false;
 }
 
 
@@ -3656,7 +3703,14 @@ static void DrawInfoBarEx(Font font, const char *text, float opacity, float ySli
 
     /* Charging arc around the existing 🅨 while Y is held. Layout unchanged. */
     float holdY = padBar ? 0.0f : SortY_Progress();
-    if (holdY > 0.001f) {
+    Vector2 holdC;
+    if (holdY > 0.001f && mixedHints
+        && Hint_N64Center(font, mix, textPosition, fontSize, spacing, textSize.y, SORT_Y_HINT_CP, &holdC)) {
+        /* the drawn glyph's centre; the ring of the 🅐/🅑 legend buttons (it is drawn at their size) */
+        float th = fmaxf(2.0f, fontSize * 0.07f);
+        float r = Hint_GlyphAdvance(font, 0x1F150, fontSize) * 0.62f;
+        DrawRing(holdC, r - th * 0.5f, r + th * 0.5f, -90.0f, -90.0f + 360.0f * holdY, 48, Fade(WHITE, opacity));
+    } else if (holdY > 0.001f) {
         const char *walk = n64Hints ? text : draw;
         float x = textPosition.x;
         for (const char *p = walk; p && *p; ) {
@@ -7960,6 +8014,7 @@ static bool StartEmbeddedGame(const GameEntry *game) {
         Rewind_BeginLocal(sysSettings[currentSystem].pixel, sysSettings[currentSystem].scanlines,
                           sysSettings[currentSystem].crtgeom && CrtGeom_Ready(), sysSettings[currentSystem].showControls,
                           Embed_DestForScreen(ActiveEmbedScreen(), sw, sh, fw, fh), fw, fh);
+        Rewind_SetLocalFps(Embed_Fps());   /* one thumbnail per second of the game (SM64: 30 frames) */
         rewindN64 = SysIsN64(currentSystem);
         Rewind_SetN64(rewindN64);
     }
@@ -9450,6 +9505,7 @@ int main(int argc, char **argv) {
         hintNerdLoaded = false;
         hintYNerdLoaded = false;
         hintXNerdLoaded = false;
+        hintCNerdLoaded = false;
         hintNerdFont = (Font){ 0 };
         hintLetterFont = (Font){ 0 };
         if (FileExists(nerdPath)) {
@@ -9466,7 +9522,7 @@ int main(int argc, char **argv) {
              * taller at the same font size, so load them at the size that
              * matches 🅐's ink height and draw 1:1 with the same filter. */
             {
-                int letterCps[2] = { HINT_NERD_Y_CIRCLE, HINT_NERD_X_CIRCLE };
+                int letterCps[4] = { HINT_NERD_Y_CIRCLE, HINT_NERD_X_CIRCLE, HINT_NERD_CUP, HINT_NERD_CDOWN };
                 int letterSize = 36;
                 int aGi = GetGlyphIndex(font, 0x1F150);
                 Font probe = LoadFontEx(nerdPath, 36, letterCps, 2);
@@ -9477,7 +9533,7 @@ int main(int argc, char **argv) {
                     if (letterSize < 8) letterSize = 36;
                 }
                 if (probe.texture.id) UnloadFont(probe);
-                hintLetterFont = LoadFontEx(nerdPath, letterSize, letterCps, 2);
+                hintLetterFont = LoadFontEx(nerdPath, letterSize, letterCps, 4);
                 if (hintLetterFont.texture.id != 0 && hintLetterFont.glyphCount >= 2) {
                     int gi = GetGlyphIndex(hintLetterFont, HINT_NERD_Y_CIRCLE);
                     hintYNerdLoaded = (gi >= 0 && hintLetterFont.glyphs[gi].value == HINT_NERD_Y_CIRCLE
@@ -9485,6 +9541,10 @@ int main(int argc, char **argv) {
                     gi = GetGlyphIndex(hintLetterFont, HINT_NERD_X_CIRCLE);
                     hintXNerdLoaded = (gi >= 0 && hintLetterFont.glyphs[gi].value == HINT_NERD_X_CIRCLE
                                        && hintLetterFont.recs[gi].width > 1.0f);
+                    int cu = GetGlyphIndex(hintLetterFont, HINT_NERD_CUP), cd = GetGlyphIndex(hintLetterFont, HINT_NERD_CDOWN);
+                    hintCNerdLoaded = cu >= 0 && cd >= 0 && hintLetterFont.glyphs[cu].value == HINT_NERD_CUP
+                                      && hintLetterFont.glyphs[cd].value == HINT_NERD_CDOWN
+                                      && hintLetterFont.recs[cu].width > 1.0f && hintLetterFont.recs[cd].width > 1.0f;
                     SetTextureFilter(hintLetterFont.texture, TEXTURE_FILTER_BILINEAR);
                 } else if (hintLetterFont.texture.id) {
                     UnloadFont(hintLetterFont);
@@ -10398,6 +10458,7 @@ int main(int argc, char **argv) {
         hintLetterFont = (Font){ 0 };
         hintYNerdLoaded = false;
         hintXNerdLoaded = false;
+        hintCNerdLoaded = false;
     }
     if (favNerdLoaded) {
         UnloadFont(favNerdFont);

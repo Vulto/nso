@@ -61,8 +61,14 @@ bool Rewind_HidesGame(void);
 void Rewind_LocalCtl(bool *paused, bool *rewind, bool *ff);
 /* How many frames can still be rewound. */
 unsigned Rewind_LocalHistory(void);
-/* One game frame was made (rewound: the one before the frame on display). */
+/* One game frame was made (rewound: the one before the frame on display). A rewound frame may come
+ * with rgb24 NULL: only counted (a game that goes back several frames at once shows the last one with
+ * Rewind_LocalShow). */
 void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound);
+/* The picture of the frame on display, without counting a frame. */
+void Rewind_LocalShow(const unsigned char *rgb24, int w, int h);
+/* The game's frame rate: one thumbnail per second of the game, as Mednafen's (60 frames at 60 fps). */
+void Rewind_SetLocalFps(double fps);
 /* The game jumped (suspend point, restart): the history no longer leads to it. */
 void Rewind_LocalClear(void);
 
@@ -370,7 +376,9 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
         if (rw.snap) rw.snapT += dt;
         if (rw.run >= 3) {   /* a step: done once Mednafen paused itself at stop_at */
             rw.stepT += dt;
-            if (!rw.shm->paused) rw.stepRan = true;
+            /* it ran: unpaused, or already past its first frame (an in-process game can make a short
+             * step, unpause to stop_at, within one NSO frame) */
+            if (!rw.shm->paused || (int)rw.shm->frame != rw.stepFrom) rw.stepRan = true;
             bool stuck = rw.stepT > 2.0f || (rw.run == 3 && rw.stepRan && rw.shm->history == 0);
             if ((rw.stepRan && rw.shm->paused) || stuck) { rw.shm->stop_at = 0; rw.run = 0; }
         } else if (rw.run == 0 && rw.snap) {   /* the step is done: let the strip's slide finish */
@@ -550,10 +558,39 @@ void Rewind_LocalCtl(bool *paused, bool *rewind, bool *ff)
 
 unsigned Rewind_LocalHistory(void) { return (rw.session && rw.local && rw.shm) ? rw.shm->history : 0; }
 
+void Rewind_SetLocalFps(double fps)
+{
+    if (!rw.session || !rw.local || !rw.shm || fps < 1.0 || fps > 240.0) return;
+    rw.shm->stride = (uint32_t)(fps + 0.5);
+}
+
+static void Rewind_LocalPixels(const unsigned char *rgb24, int w, int h)
+{
+    uint8_t *live = (uint8_t *)rw.map + RW_HEAD;
+    for (int i = 0, n = w * h; i < n; i++) {
+        live[4 * i] = rgb24[3 * i];
+        live[4 * i + 1] = rgb24[3 * i + 1];
+        live[4 * i + 2] = rgb24[3 * i + 2];
+        live[4 * i + 3] = 255;
+    }
+    rw.shm->w = (uint32_t)w;
+    rw.shm->h = (uint32_t)h;
+}
+
+void Rewind_LocalShow(const unsigned char *rgb24, int w, int h)
+{
+    if (!rw.session || !rw.local || !rw.shm || !rgb24 || w <= 0 || h <= 0 || w > rw.fw || h > rw.fh) return;
+    __atomic_add_fetch(&rw.shm->seq, 1, __ATOMIC_ACQ_REL);
+    Rewind_LocalPixels(rgb24, w, h);
+    __atomic_add_fetch(&rw.shm->seq, 1, __ATOMIC_RELEASE);
+}
+
 /* As Mednafen's NsoRw_Frame: counters, then the frame (RGBA) and every stride-th one as a thumbnail. */
 void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound)
 {
-    if (!rw.session || !rw.local || !rw.shm || !rgb24 || w <= 0 || h <= 0 || w > rw.fw || h > rw.fh) return;
+    if (!rw.session || !rw.local || !rw.shm) return;
+    if (!rgb24 && !rewound) return;
+    if (rgb24 && (w <= 0 || h <= 0 || w > rw.fw || h > rw.fh)) return;
     volatile RewindShm *s = rw.shm;
     uint8_t *live = (uint8_t *)rw.map + RW_HEAD;
     bool due = false;
@@ -569,14 +606,7 @@ void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound)
         due = s->frame % s->stride == 0;
     }
     __atomic_add_fetch(&s->seq, 1, __ATOMIC_ACQ_REL);
-    for (int i = 0, n = w * h; i < n; i++) {
-        live[4 * i] = rgb24[3 * i];
-        live[4 * i + 1] = rgb24[3 * i + 1];
-        live[4 * i + 2] = rgb24[3 * i + 2];
-        live[4 * i + 3] = 255;
-    }
-    s->w = (uint32_t)w;
-    s->h = (uint32_t)h;
+    if (rgb24) Rewind_LocalPixels(rgb24, w, h);
     if (due) {
         unsigned slot = s->head;
         memcpy(live + rw.frameBytes * (1 + slot), live, (size_t)w * h * 4);
@@ -779,6 +809,8 @@ bool Rewind_HidesGame(void) { return false; }
 void Rewind_LocalCtl(bool *p, bool *r, bool *f) { *p = *r = *f = false; }
 unsigned Rewind_LocalHistory(void) { return 0; }
 void Rewind_LocalPublish(const unsigned char *a, int w, int h, bool r) { (void)a; (void)w; (void)h; (void)r; }
+void Rewind_LocalShow(const unsigned char *a, int w, int h) { (void)a; (void)w; (void)h; }
+void Rewind_SetLocalFps(double fps) { (void)fps; }
 void Rewind_LocalClear(void) {}
 void Rewind_Draw(Font f, const char *a, const char *b, const char *c, const char *d, const char *e)
 { (void)f; (void)a; (void)b; (void)c; (void)d; (void)e; }

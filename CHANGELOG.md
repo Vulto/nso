@@ -4,6 +4,19 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **N64 release fixes.** The status menu (S) has the Emulated tab again (box
+  art scraping, as on the other systems) next to PC Ports. A port that gets
+  ready lists its system's grid again, so its card appears without a
+  restart. SM64 rewind: a tap stepped back or forward only after up to 2 s
+  (a step that finished within one NSO frame was never seen as started, so
+  it waited for the 2 s "stuck" limit) and every rewound frame restored the
+  game's memory and drew a frame of its own; now a step ends as soon as its
+  frame is reached, a rewind tick restores once and draws once (embed.h),
+  and in-process games get one thumbnail per second of the game (SM64: 30
+  frames), as Mednafen's. N64 legend: Details / Move are
+  nf-md-arrow_up/down_drop_circle at the size of 🅐/🅑, and the Move
+  charge ring is centred on the glyph drawn.
+
 - **N64 in the release build, with Super Mario 64 built on the user's
   machine.** N64 is no longer hidden (GameCube still is); its status menu
   shows only the PC Ports tab. A on sm64ex checks the build tools first

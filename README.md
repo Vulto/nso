@@ -3,7 +3,8 @@
 NSO is a Nintendo Switch Online-style launcher, written in C with Raylib.
 This release plays emulated games with the bundled Mednafen: NES, SNES, and
 Mega Drive, and N64 PC ports (Super Mario 64, built on your machine; N64 has
-no Mednafen core, so it shows only the PC Ports tab). GameCube is hidden in
+no Mednafen core, so its status menu has the PC Ports and Emulated (box art)
+tabs, no Statistics). GameCube is hidden in
 the release build. Put legally obtained ROMs in each system's folder under `roms/`.
 Cover images are not shipped; scrape them from the Emulated tab of the
 status menu (S).
@@ -262,7 +263,7 @@ Open a system, press O for the sidebar and pick **Settings** (per-system
 options such as Pixel Perfect, Scanlines, CRT Geometry, Show controls and the
 controller map). The language is set with `language=pt-BR` (or `en`) in
 `config/nso.cfg`. The N64 / GameCube / source-port / recompilation sections
-below describe the source tree; the release build hides GameCube (N64 shows its PC Ports tab only) and
+below describe the source tree; the release build hides GameCube (N64 shows its PC Ports and Emulated tabs) and
 the Recompilation / Native source port statistics (build with
 `-DNSO_SHOW_ALL_SYSTEMS` to show them).
 

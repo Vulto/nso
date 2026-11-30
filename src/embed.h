@@ -166,6 +166,8 @@ bool Embed_IsActive(void);
 bool Embed_CanRewind(void);
 /* The in-process game's frame size (0 x 0 when none runs). */
 void Embed_FrameSize(int *w, int *h);
+/* The in-process game's frame rate (0 when none runs). */
+double Embed_Fps(void);
 /* Opens the Suspend Menu (ZL+ZR tap, rewind.h). */
 void Embed_OpenMenu(void);
 bool Embed_NeedsFastExit(void);
@@ -210,6 +212,7 @@ bool Rewind_LiveFrame(Texture2D *tex, Rectangle *src);   /* rewind.h */
 void Rewind_LocalCtl(bool *paused, bool *rewind, bool *ff);
 unsigned Rewind_LocalHistory(void);
 void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound);
+void Rewind_LocalShow(const unsigned char *rgb24, int w, int h);
 void Rewind_LocalClear(void);
 
 /* Screen dimmed by dim, then tex (id 0: a black panel) at p of the way from card to game. */
@@ -255,6 +258,7 @@ void Embed_Unload(void) {}
 bool Embed_IsActive(void) { return false; }
 bool Embed_CanRewind(void) { return false; }
 void Embed_FrameSize(int *w, int *h) { *w = *h = 0; }
+double Embed_Fps(void) { return 0.0; }
 void Embed_OpenMenu(void) {}
 bool Embed_NeedsFastExit(void) { return false; }
 bool Embed_IsParked(void) { return false; }
@@ -385,6 +389,8 @@ void Embed_FrameSize(int *w, int *h)
     *w = embed.active ? embed.fbw : 0;
     *h = embed.active ? embed.fbh : 0;
 }
+
+double Embed_Fps(void) { return embed.active ? embed.fps : 0.0; }
 
 void Embed_OpenMenu(void)
 {
@@ -1638,15 +1644,28 @@ bool Embed_Update(float dt)
             Rewind_LocalCtl(&rwPaused, &rwBack, &rwFf);   /* a step stops by itself */
             if (rwPaused) break;
             size_t sz = embed.snap->size;
-            if (rwBack) {   /* the frame before: its snapshot, then that frame again */
-                NsomodInput none = { 0 };
-                if (Rewind_LocalHistory() == 0
-                    || !embed.snap->load(embed.ring + (size_t)((embed.rwFrame - 1) % EMBED_RW_FRAMES) * sz)) break;
-                f = embed.api->frame(&none);
-                embed.rwFrame--;
-                Rewind_LocalPublish(f.rgb24, f.width, f.height, true);
-                fast = true;
-                continue;
+            if (rwBack) {   /* every frame back this tick allows (counted one by one, so a step stops at its
+                              * frame), then one jump to the last one's snapshot and that frame again: one
+                              * restore and one game frame per tick, not one per frame */
+                uint32_t from = embed.rwFrame;
+                for (; i < n; i++) {
+                    Rewind_LocalCtl(&rwPaused, &rwBack, &rwFf);
+                    if (rwPaused || !rwBack || Rewind_LocalHistory() == 0) break;
+                    embed.rwFrame--;
+                    Rewind_LocalPublish(NULL, 0, 0, true);
+                }
+                if (embed.rwFrame != from) {
+                    NsomodInput none = { 0 };
+                    if (embed.snap->load(embed.ring + (size_t)(embed.rwFrame % EMBED_RW_FRAMES) * sz)) {
+                        f = embed.api->frame(&none);
+                        Rewind_LocalShow(f.rgb24, f.width, f.height);
+                    } else {   /* older than the game's history: stay here, nothing more to rewind */
+                        embed.rwFrame = from;
+                        Rewind_LocalClear();
+                    }
+                    fast = true;
+                }
+                break;
             }
             embed.snap->save(embed.ring + (size_t)((embed.rwFrame + 1) % EMBED_RW_FRAMES) * sz);
             f = embed.api->frame(&p1);
