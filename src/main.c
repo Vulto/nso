@@ -6715,6 +6715,22 @@ static void PortGet_Start(const PortAsset *a)
 #endif
 }
 
+/* A port just got ready: its card was left out of the shown grid by "Hide unplayable" (on by
+ * default) when the grid was listed, so list the shown system again, like Select games does. */
+static void PortGet_Relist(const PortAsset *a)
+{
+    if (!a || currentState != MOSAIC) return;   /* other screens list it again on the way back */
+    for (int r = 0; r < nso_repo_count; r++) {
+        if (strcmp(nso_repos[r].dir, a->repoDir) != 0) continue;
+        if (strcmp(nso_repos[r].system, ActiveSystem()->platform->id) == 0) {
+            CoverLoader_Stop();
+            Hide_Resync(true);
+            CoverLoader_Start();
+        }
+        return;
+    }
+}
+
 static void PortGet_Poll(void)
 {
 #ifndef _WIN32
@@ -6724,6 +6740,7 @@ static void PortGet_Poll(void)
         pgProc[i] = NsoProcNone();
         pgState[i] = (code == 0 && PortGet_Ready(&port_assets[i])) ? PG_IDLE : PG_FAIL;
         if (pgState[i] == PG_FAIL) fprintf(stderr, "NSO: could not get %s ready (exit %d)\n", port_assets[i].id, code);
+        else PortGet_Relist(&port_assets[i]);
     }
 #endif
 }
