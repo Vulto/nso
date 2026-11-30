@@ -85,7 +85,10 @@ filters.
 ![Sort panel](docs/screenshots/sort-panel.png)
 
 **Statistics (S):** playable share and a per-game list for the current system.
-The Emulated tab scrapes box art.
+The Emulated tab scrapes box art. The **PC Ports** tab lists the system's PC
+ports (decompilations) NSO can build, with each one's state and box art (list
+only for now; up/down to browse); it is hidden on systems with none (Mega
+Drive). Tabs: PC Ports, Emulated, Statistics (Y cycles them).
 
 ![Port status overlay](docs/screenshots/port-status.png)
 

@@ -4,6 +4,13 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- The status menu's **PC Ports** tab lists every PC port NSO can build for the
+  system (all of its decompilation repos), with the Emulated tab's layout: the
+  list on the right (box art + title), the focused port's state, box art and
+  title on the left; up/down browse it, Y changes tabs, B goes back (list only:
+  no download yet). Hidden on systems with no ports (Mega Drive). The Decomps
+  tab is turned off (its ports are under PC Ports); tabs are now PC Ports,
+  Emulated, Statistics.
 - Rewind and fast forward (NES and SNES, Mednafen) share one screen, as on
   Switch Online: a tap of ZL or ZR (Backspace or Insert on the keyboard) opens
   it with the game paused; inside, hold ZL / Backspace to rewind and ZR /

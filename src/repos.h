@@ -62,6 +62,9 @@ int Repo_StatusExit(const char *line);
 /* Notice for a disk-state change. The first sighting (known = false, e.g. at
  * startup) never notifies; only transitions do. */
 RepoNote Repo_Transition(bool known, RepoLocalState prev, RepoLocalState now);
+/* The ports listed for `system` (PlatformEntry id): their nso_repos indices in list order, at most
+ * `max`; returns how many (the Scraper card's PC Ports tab). */
+int Repo_ListForSystem(const char *system, int *out, int max);
 
 #endif /* NSO_REPOS_H */
 
@@ -411,6 +414,15 @@ int Repo_StatusExit(const char *line)
     if (strncmp(line, "build_failed", 12) == 0 || strncmp(line, "build_no_binary", 15) == 0) return 2;
     if (strncmp(line, "missing_deps", 12) == 0) return 21;
     return -1;
+}
+
+int Repo_ListForSystem(const char *system, int *out, int max)
+{
+    int n = 0;
+    if (!system || !out) return 0;
+    for (int i = 0; i < nso_repo_count && n < max; i++)
+        if (strcmp(nso_repos[i].system, system) == 0) out[n++] = i;
+    return n;
 }
 
 RepoNote Repo_Transition(bool known, RepoLocalState prev, RepoLocalState now)

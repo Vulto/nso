@@ -3,7 +3,9 @@
  * same fade, dimming, colors and text style. Four tabs (Y cycles them).
  * Statistics is the original port-status content. Emulated holds the image
  * scraping page (moved from the sidebar), scoped to ROMs in roms/<System>/.
- * PC Ports and Decomps are placeholders in this step. B or S closes it. */
+ * PC Ports lists the system's ports NSO can build (repos.h, list only for now;
+ * hidden when there are none). The Decomps tab is off (STATUS_DECOMPS_TAB): ports
+ * are made by decompiling, so they all go under PC Ports. B or S closes it. */
 #ifndef NSO_STATUSPANEL_H
 #define NSO_STATUSPANEL_H
 
@@ -43,6 +45,36 @@ static int statusEmuNeedRefresh = 1;
 static int statusEmuSawBusy = 0;
 static Texture2D statusEmuPrevTex;
 static int statusEmuPrevIdx = -1;
+static int statusPorts[NSO_REPO_MAX];   /* nso_repos indices of this system's ports */
+static int statusPortN = 0, statusPortRow = 0, statusPortTop = 0;
+static int statusPortNeedRefresh = 1;
+
+/* The Decomps tab is off: ports are made by decompiling, so PC Ports lists them all. Its code stays;
+ * define STATUS_DECOMPS_TAB to show it again. */
+static bool Status_TabShown(int t) {
+#ifndef STATUS_DECOMPS_TAB
+    if (t == STATUS_TAB_DECOMPS) return false;
+#endif
+    if (t == STATUS_TAB_PORTS) return statusPortN > 0;   /* none (Mega Drive): no tab */
+    return t >= 0 && t < STATUS_TAB_COUNT;
+}
+
+static void Status_PortsRefresh(void) {
+    int last;
+    statusPortN = Repo_ListForSystem(ActiveSystem()->platform->id, statusPorts, NSO_REPO_MAX);
+    last = statusPortN > 0 ? statusPortN - 1 : 0;
+    if (statusPortRow > last) statusPortRow = last;
+    if (statusPortRow < 0) statusPortRow = 0;
+}
+
+/* The grid entry (ActiveGames index) of the game a port builds (same dir), or -1. */
+static int Status_PortCatalog(int repo) {
+    for (int i = 0; i < ActiveGameTotal(); i++) {
+        const GameEntry *e = &ActiveGames()[i];
+        if (e->dir && strcmp(e->dir, nso_repos[repo].dir) == 0) return i;
+    }
+    return -1;
+}
 
 /* Release builds only run emulated games, so the Statistics tab hides the
  * Recompilation and Native source port counts (and those games' rows). The
@@ -88,6 +120,10 @@ static void Status_Open(void) {
     statusEmuRow = 0;
     statusEmuListTop = 0;
     statusEmuNeedRefresh = 1;
+    statusPortRow = 0;
+    statusPortTop = 0;
+    Status_PortsRefresh();
+    statusPortNeedRefresh = 0;
     memset(statusCounts, 0, sizeof(statusCounts));
     const System *sys = ActiveSystem();
     statusSystemName = sys->platform->name ? sys->platform->name : "";
@@ -222,12 +258,17 @@ static bool Status_XPressed(void) {
 /* X Download all is only on the Scraper tab; other tabs keep the base legend. */
 static const char *Status_LegendText(void) {
     if (statusTab == STATUS_TAB_EMU) return T(S_STATUS_LEGEND_SCRAPER);
+    if (statusTab == STATUS_TAB_PORTS) return T(S_STATUS_LEGEND_PORTS);   /* list only: no A yet */
     return T(S_STATUS_LEGEND);
 }
 
 static void Status_CycleTab(void) {
-    statusTab = (statusTab + 1) % STATUS_TAB_COUNT;
+    for (int n = 0; n < STATUS_TAB_COUNT; n++) {   /* the next tab shown */
+        statusTab = (statusTab + 1) % STATUS_TAB_COUNT;
+        if (Status_TabShown(statusTab)) break;
+    }
     if (statusTab == STATUS_TAB_EMU) statusEmuNeedRefresh = 1;
+    if (statusTab == STATUS_TAB_PORTS) statusPortNeedRefresh = 1;
     Sfx_Play(SFX_PLUCK);
 }
 
@@ -276,6 +317,13 @@ static void Status_HandleInput(bool gpUp, bool gpDown, bool gpBack,
         if (ok || Status_XPressed()) {
             Sfx_Play(SFX_CLICK);
             ScrapeMenu_StartFromRoms(0);
+        }
+        return;
+    }
+    if (statusTab == STATUS_TAB_PORTS) {   /* list only: up / down */
+        if (statusPortN > 0) {
+            if (up && statusPortRow > 0) { statusPortRow--; Sfx_Play(SFX_PLUCK); }
+            if (down && statusPortRow < statusPortN - 1) { statusPortRow++; Sfx_Play(SFX_PLUCK); }
         }
         return;
     }
@@ -328,11 +376,15 @@ static void Status_DrawTabs(Font font, Rectangle card, float lw, float a, Color 
     float inset = sh * 0.01f;
     float x0 = card.x + lw + inset;
     float barW = card.width - lw - 2.0f * inset;
-    float tabW = barW / (float)STATUS_TAB_COUNT;
+    int shown = 0, col = 0;
+    for (int i = 0; i < STATUS_TAB_COUNT; i++) if (Status_TabShown(i)) shown++;
+    if (shown < 1) shown = 1;
+    float tabW = barW / (float)shown;
     float ts = sh * 0.024f;
     for (int i = 0; i < STATUS_TAB_COUNT; i++) {
+        if (!Status_TabShown(i)) continue;
         const char *lab = T(ids[i]);
-        float x = x0 + tabW * (float)i;
+        float x = x0 + tabW * (float)col++;
         Color c = Fade(i == statusTab ? ink : meta, a);
         float tw = MeasureTextEx(font, lab, ts, 1.0f).x;
         float tx = x + (tabW - tw) * 0.5f;
@@ -593,6 +645,93 @@ static void Status_DrawEmu(Font font, Rectangle card, float lw, float a,
     }
 }
 
+/* PC Ports: the Emulated tab's layout. Left: the focused port's state, then its box art and title;
+ * right: the list (box-art thumbnail + title). List only for now. */
+static void Status_DrawPorts(Font font, Rectangle card, float lw, float a,
+                             Color ink, Color meta, Color line, Color inner) {
+    float sw = (float)GetScreenWidth(), sh = (float)GetScreenHeight();
+    float content = Status_ContentOff(sh);
+    float top = card.y + content;
+    float bot = card.y + card.height - sh * 0.018f;
+    float lx = card.x + lw * 0.07f, lcw = lw * 0.86f;
+    float rx = card.x + lw + sw * 0.025f, rr = card.x + card.width - sw * 0.025f;
+    float rw = rr - rx;
+    float rowH = sh * 0.070f, bh = sh * 0.056f;
+    float artTop = top, artH, pad;
+    int repo, cat;
+
+    if (statusPortNeedRefresh) {
+        Status_PortsRefresh();
+        statusPortNeedRefresh = 0;
+    }
+    if (statusPortN == 0) {
+        char none[192];
+        snprintf(none, sizeof(none), T(S_PORTS_NONE), statusSystemName);
+        Details_Text(font, none, (Vector2){ rx, top + sh * 0.008f }, sh * 0.026f, rw, Fade(meta, a));
+        return;
+    }
+    repo = statusPorts[statusPortRow];
+    cat = Status_PortCatalog(repo);
+
+    /* left: state line, preview, title */
+    {
+        char status[192] = "";
+        if (repo >= 0 && repo < REPO_MAX) Msg_Format(&repoMsg[repo], status, sizeof(status));
+        if (status[0]) {
+            Details_Text(font, status, (Vector2){ lx, artTop + sh * 0.012f }, sh * 0.024f, lcw, Fade(meta, a));
+            artTop += sh * 0.052f;
+        }
+    }
+    artH = bot - artTop - sh * 0.070f;
+    if (artH < sh * 0.16f) artH = bot - artTop;
+    pad = lcw * 0.055f;
+    if (artH >= 1.0f) {
+        Rectangle artBox = { lx, artTop, lcw, artH };
+        Texture2D tex = Status_EmuArt(cat);
+        DrawRectangleRounded(artBox, 0.04f, 12, Fade(inner, a));
+        if (tex.id != 0 && tex.width > 0 && tex.height > 0) {
+            float ox, oy, dw, dh;
+            Rectangle slot = { artBox.x + pad, artBox.y + pad, artBox.width - 2.0f * pad, artBox.height - 2.0f * pad };
+            CoverDestInSlot(slot, tex, 1.0f, 0.0f, &ox, &oy, &dw, &dh);
+            DrawTexturePro(tex, (Rectangle){ 0, 0, (float)tex.width, (float)tex.height },
+                           (Rectangle){ ox, oy, dw, dh }, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, a));
+        }
+        if (artTop + artH + sh * 0.036f < bot + sh * 0.004f)
+            Details_Text(font, Repo_Title(repo), (Vector2){ lx, artTop + artH + sh * 0.012f },
+                         sh * 0.024f, lcw, Fade(ink, a));
+    }
+
+    /* right: the list */
+    {
+        float thW = bh * 0.72f;
+        int vis = (int)((bot - top - sh * 0.01f) / rowH);
+        if (vis < 1) vis = 1;
+        if (statusPortRow < statusPortTop) statusPortTop = statusPortRow;
+        if (statusPortRow >= statusPortTop + vis) statusPortTop = statusPortRow - vis + 1;
+        if (statusPortN > vis && statusPortTop > statusPortN - vis) statusPortTop = statusPortN - vis;
+        if (statusPortTop < 0) statusPortTop = 0;
+        for (int k = 0; k < vis && statusPortTop + k < statusPortN; k++) {
+            int r = statusPorts[statusPortTop + k], idx = Status_PortCatalog(r);
+            float y = top + sh * 0.036f + rowH * (float)k;
+            bool cur = statusPortRow == statusPortTop + k;
+            Rectangle box = { rx, y - bh * 0.5f, rw, bh };
+            Color tc = Fade(cur ? (Color){ 255, 255, 255, 255 } : ink, a);
+            Texture2D tex = idx >= 0 ? GetBoxart(idx) : (Texture2D){ 0 };
+            if (cur) DrawRectangleRounded(box, 0.3f, 6, Fade(ink, a));
+            else DrawRectangleRoundedLinesEx(box, 0.3f, 6, 1.5f, Fade(line, a));
+            if (tex.id != 0 && tex.width > 0 && tex.height > 0) {
+                float ox, oy, dw, dh;
+                Rectangle slot = { rx + sh * 0.010f, y - bh * 0.38f, thW, bh * 0.76f };
+                CoverDestInSlot(slot, tex, 1.0f, 0.0f, &ox, &oy, &dw, &dh);
+                DrawTexturePro(tex, (Rectangle){ 0, 0, (float)tex.width, (float)tex.height },
+                               (Rectangle){ ox, oy, dw, dh }, (Vector2){ 0, 0 }, 0.0f, Fade(WHITE, a));
+            }
+            Details_Text(font, Repo_Title(r), (Vector2){ rx + sh * 0.016f + thW, y - sh * 0.014f },
+                         sh * 0.026f, rw - thW - sh * 0.032f, tc);
+        }
+    }
+}
+
 static void Status_Draw(Font font) {
     if (statusT <= 0.0f) return;
     float a = statusT;
@@ -608,6 +747,8 @@ static void Status_Draw(Font font) {
         Status_DrawStats(font, card, lw, rad, a, ink, meta, light, track, line, inner);
     else if (statusTab == STATUS_TAB_EMU)
         Status_DrawEmu(font, card, lw, a, ink, meta, line, inner);
+    else if (statusTab == STATUS_TAB_PORTS)
+        Status_DrawPorts(font, card, lw, a, ink, meta, line, inner);
     else
         Status_DrawPlaceholder(font, card, lw, a, ink, meta);
 

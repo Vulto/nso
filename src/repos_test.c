@@ -19,6 +19,20 @@ static int run(const char *cmd)
 int main(void)
 {
     /* Local state decisions. */
+    /* PC Ports tab: a system's ports, in list order */
+    {
+        int idx[NSO_REPO_MAX], n = Repo_ListForSystem("nes", idx, NSO_REPO_MAX), all = 0, prev = -1;
+        bool ok = n > 0;
+        for (int i = 0; i < nso_repo_count; i++) if (strcmp(nso_repos[i].system, "nes") == 0) all++;
+        for (int i = 0; i < n; i++) {
+            if (strcmp(nso_repos[idx[i]].system, "nes") != 0 || idx[i] <= prev) ok = false;
+            prev = idx[i];
+        }
+        CHECK(ok && n == all);
+        CHECK(Repo_ListForSystem("megadrive", idx, NSO_REPO_MAX) == 0);
+        CHECK(Repo_ListForSystem("nes", idx, 2) == 2);
+        CHECK(Repo_ListForSystem(NULL, idx, NSO_REPO_MAX) == 0);
+    }
     CHECK(Repo_LocalState(false, false, false, true, false) == REPO_NOT_CLONED);
     CHECK(Repo_LocalState(true, false, true, true, true) == REPO_LOCAL_COPY);
     CHECK(Repo_LocalState(true, true, false, true, false) == REPO_ROM_NEEDED);
