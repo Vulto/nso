@@ -2481,6 +2481,9 @@ static Font slotFont;   /* menu font, defined (and set in main) below */
 #define HINT_NERD_X_CIRCLE 0xF0C31
 static Font hintNerdFont;
 static bool hintNerdLoaded;
+static bool rewindN64;    /* the in-process game's rewind screen is an N64 one (rewind.h Rewind_SetN64) */
+static float rewindJsT;   /* when to look for js devices again (the Star button) */
+static Font rwStarGlyphFont;   /* nf-fa-star for the N64 rewind captions */
 static Font hintLetterFont;   /* X/Y at display size, drawn 1:1 like 🅐/🅑 */
 static bool hintYNerdLoaded;
 static bool hintXNerdLoaded;
@@ -7810,6 +7813,8 @@ static bool StartEmbeddedGame(const GameEntry *game) {
         Rewind_BeginLocal(sysSettings[currentSystem].pixel, sysSettings[currentSystem].scanlines,
                           sysSettings[currentSystem].crtgeom && CrtGeom_Ready(), sysSettings[currentSystem].showControls,
                           Embed_DestForScreen(ActiveEmbedScreen(), sw, sh, fw, fh), fw, fh);
+        rewindN64 = SysIsN64(currentSystem);
+        Rewind_SetN64(rewindN64);
     }
 #endif
     return ok;
@@ -9345,6 +9350,11 @@ int main(int argc, char **argv) {
         if (FileExists(nerdPath)) {
             int favCps[3] = { FAV_HEART, FAV_HEART_O, HIDE_BLOCK };
             favNerdFont = LoadFontEx(nerdPath, 64, favCps, 3);
+            int starCp = 0xF005;   /* nf-fa-star: the N64 rewind captions' Star button */
+            if (rwStarGlyphFont.texture.id) UnloadFont(rwStarGlyphFont);
+            rwStarGlyphFont = LoadFontEx(nerdPath, 48, &starCp, 1);
+            if (rwStarGlyphFont.texture.id) SetTextureFilter(rwStarGlyphFont.texture, TEXTURE_FILTER_BILINEAR);
+            Rewind_SetStarFont(rwStarGlyphFont);
             favNerdLoaded = (favNerdFont.texture.id != 0 && favNerdFont.glyphCount >= 2
                              && favNerdFont.recs[0].width > 1.0f && favNerdFont.recs[1].width > 1.0f);
             hideNerdLoaded = false;
@@ -9621,8 +9631,17 @@ int main(int argc, char **argv) {
                 bool inGame = currentState == EMBED && !Embed_IsParked() && !Embed_IsLeaving()
                               && Embed_MenuOpacity() <= 0.0f && !GameExitActive();
                 bool pad = IsGamepadAvailable(0);
-                Rewind_Frame(dt, inGame, pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
-                             pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
+                bool zl = pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
+                if (rewindN64) {   /* N64: Z (ZL) is the game's; the Star button rewinds (raw js b5) */
+                    zl = false;
+                    if (inGame) {
+                        rewindJsT -= dt;
+                        if (rewindJsT <= 0.0f) { rewindJsT = 2.0f; JsPad_Open(); }   /* plugged in later too */
+                        JsPad_Update();
+                        zl = JsPad_Down(PAD_JS_BUTTON, N64PAD_SWITCH_STAR_BTN);
+                    } else rewindJsT = 0.0f;
+                }
+                Rewind_Frame(dt, inGame, zl, pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
                              pad && IsGamepadButtonDown(0, NSO_BTN_B));
                 if (Rewind_MenuTap() && inGame) Embed_OpenMenu();
             }

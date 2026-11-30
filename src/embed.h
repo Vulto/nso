@@ -598,7 +598,7 @@ static bool Embed_BindDown(const PadBind *b)
  * (embedPadMap, kind 2) replaces all of these: D-pad, stick directions (full tilt, the analog stick still
  * counts when none is held), Start, A, B, Z, L, R and the C directions.
  * Gamepad: D-pad / left stick, Nintendo A / B / X / Y (nso.h), L1 / R1, Start, Select;
- * N64 also the sticks as analog, ZL / ZR = Z. */
+ * N64 also the sticks as analog, ZL = Z (the N64 pad's Z trigger; ZR opens the rewind screen). */
 static NsomodInput Embed_ReadPad(void)
 {
     NsomodInput in = {
@@ -619,7 +619,7 @@ static NsomodInput Embed_ReadPad(void)
         in.ly = ly;
         if (fabsf(rx) > fabsf(in.rx)) in.rx = rx;
         if (fabsf(ry) > fabsf(in.ry)) in.ry = ry;
-        in.z |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2) || IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2);
+        in.z |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
         in.up |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_UP) || ly < -0.5f;
         in.down |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_DOWN) || ly > 0.5f;
         in.left |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_LEFT) || lx < -0.5f;

@@ -38,6 +38,10 @@
 #define N64PAD_SWITCH_PRODUCT 0x2019      /* Switch Online N64 controller */
 #define N64PAD_SWITCH_PRO_PRODUCT 0x2009  /* Pro Controller id: the 8BitDo in S mode over USB */
 #define N64PAD_HOLD_MS 150
+/* Raw js button of Capture in the layout below (BTN_Z): the 8BitDo N64 mod kit's Star button in S mode
+ * (8BitDo: "Star button equals to screenshot when connected to Switch"). GLFW's gamepad has no slot for
+ * it, so NSO reads it from /dev/input/js* (jspad.h): the N64 rewind screen's rewind button. */
+#define N64PAD_SWITCH_STAR_BTN 5
 
 /* hid-nintendo's N64 buttons in GLFW's order (BTN_A..BTN_MODE = b0..b12): A b0,
  * B b1, C-right b2, C-down b3, C-left b4, Capture b5, L b6, R b7, Z b8, ZR b9,

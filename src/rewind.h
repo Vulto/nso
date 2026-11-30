@@ -46,6 +46,12 @@ bool Rewind_NeedsDraw(void);
 bool Rewind_LiveFrame(Texture2D *tex, Rectangle *src);
 void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const char *capRewind, const char *capFF,
                  const char *capBack);
+/* N64 (the 8BitDo mod kit's pad), set after Rewind_Begin / Rewind_BeginLocal: Z arrives as ZL and is the
+ * game's, so `zl` is the Star button instead, and only inside the screen (Star rewinds, ZR fast-forwards); a
+ * tap of ZR alone opens the screen, and ZL+ZR is no Suspend Menu (the Home button opens it). */
+void Rewind_SetN64(bool on);
+/* The font holding nf-fa-star (U+F005), for the N64 captions' Star button. */
+void Rewind_SetStarFont(Font font);
 /* Local mode (in-process games): pic = where the game is drawn on screen; fw x fh = its frame size. */
 void Rewind_BeginLocal(bool pixel, bool scanlines, bool crtgeom, bool showControls, Rectangle pic, int fw, int fh);
 bool Rewind_IsLocal(void);
@@ -118,12 +124,18 @@ static struct {
     int picX, picY, picW, picH;
     bool local;      /* in-process game: the header below lives in memory, keys are flags */
     Rectangle localPic;
+    bool n64;        /* Rewind_SetN64 */
     int fw, fh;      /* the largest frame: Mednafen's RW_FW x RW_FH, or the in-process game's own */
     size_t frameBytes;
     uint8_t *upBuf;  /* Rewind_UploadLive's copy of the live frame */
 } rw;
 
 static int Rewind_XError(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
+static Font rwStarFont;   /* Rewind_SetStarFont, kept across sessions */
+#define RW_STAR_CP 0xF005 /* nf-fa-star */
+
+void Rewind_SetN64(bool on) { rw.n64 = on; }
+void Rewind_SetStarFont(Font font) { rwStarFont = font; }
 
 bool Rewind_Session(void) { return rw.session; }
 bool Rewind_NeedsDraw(void)
@@ -336,12 +348,13 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
     bool kRw = Rewind_KeyDown(keys, XK_BackSpace), kFf = Rewind_KeyDown(keys, XK_Insert);
     bool back = b || Rewind_KeyDown(keys, XK_b);
     bool rwIn = zl || kRw, ffIn = zr || kFf;
+    if (rw.n64 && !rw.open) rwIn = kRw;   /* N64: Star only inside the screen */
     if (!rw.open) {
         /* a tap (released before RW_HOLD_MS) of ZL, ZR, Backspace or Insert opens the screen; a longer
          * hold does nothing; ZL+ZR together = Suspend Menu when both are released */
         if (rwIn || ffIn) {
             rw.gestT += dt;
-            if (zl && zr) rw.gestBoth = true;
+            if (zl && zr && !rw.n64) rw.gestBoth = true;
         } else if (rw.gestT > 0.0f) {
             if (rw.gestBoth) rw.menuTap = true;
             else if (rw.gestT * 1000.0f < (float)RW_HOLD_MS && Rewind_CanPause() && rw.shm->enabled) {
@@ -585,13 +598,22 @@ void Rewind_LocalClear(void)
 }
 
 /* ---- drawing ---- */
-typedef struct { int kind; const char *text; float gap; } RwItem;   /* kind: 0 text, 1 ZL, 2 ZR, 3 plus, 4 B, 5 A */
+typedef struct { int kind; const char *text; float gap; } RwItem;   /* kind: 0 text, 1 ZL, 2 ZR, 3 plus, 4 B, 5 A, 6 Star */
+
+static bool Rw_StarOk(void)
+{
+    if (rwStarFont.texture.id == 0 || rwStarFont.baseSize <= 0) return false;
+    int gi = GetGlyphIndex(rwStarFont, RW_STAR_CP);
+    return gi >= 0 && rwStarFont.glyphs[gi].value == RW_STAR_CP;
+}
 
 static float Rw_ItemW(Font f, float k, RwItem it)
 {
     switch (it.kind) {
     case 1: case 2: return 28.0f * k;
     case 4: case 5: return 24.0f * k;
+    case 6: return Rw_StarOk() ? GetGlyphInfo(rwStarFont, RW_STAR_CP).advanceX * 24.0f * k / (float)rwStarFont.baseSize
+                               : 24.0f * k;
     default: return MeasureTextEx(f, it.kind == 3 ? "+" : it.text, 21.0f * k, 0.0f).x;
     }
 }
@@ -621,6 +643,11 @@ static void Rw_Row(Font f, float k, const RwItem *it, int n, float xr, float cy,
             Vector2 m = MeasureTextEx(f, t, 16.0f * k, 0.0f);
             DrawTextEx(f, t, (Vector2){ x + (w - m.x) * 0.5f, cy - m.y * 0.5f }, 16.0f * k, 0.0f, Fade(BLACK, alpha));
             break; }
+        case 6:   /* the Star glyph, as tall as the B / A circles, in their light gray */
+            if (Rw_StarOk())
+                DrawTextCodepoint(rwStarFont, RW_STAR_CP, (Vector2){ x, cy - 12.0f * k }, 24.0f * k,
+                                  Fade((Color){ 232, 232, 232, 255 }, alpha));
+            break;
         default: {
             const char *t = it[i].kind == 3 ? "+" : it[i].text;
             Vector2 m = MeasureTextEx(f, t, 21.0f * k, 0.0f);
@@ -723,9 +750,12 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
     /* in play: ZL+ZR Suspend Menu, a tap of ZL / ZR opens the screen */
     const RwItem first[] = { { 1, NULL, 0 }, { 3, NULL, 9 }, { 2, NULL, 9 }, { 0, capSuspend, 9 },
                              { 1, NULL, 34 }, { 0, capRewind, 9 }, { 2, NULL, 34 }, { 0, capFF, 9 } };
-    Rw_Row(font, k, first, 8, xr, cy, look.cap1);
-    /* inside the screen */
-    const RwItem second[] = { { 0, capHold, 0 }, { 1, NULL, 9 }, { 0, capRewind, 9 },
+    /* N64: a tap of ZR opens the screen (the Home button opens the Suspend Menu) */
+    const RwItem firstN64[] = { { 2, NULL, 0 }, { 0, capRewind, 9 }, { 0, "/", 6 }, { 0, capFF, 6 } };
+    if (rw.n64) Rw_Row(font, k, firstN64, 4, xr, cy, look.cap1);
+    else Rw_Row(font, k, first, 8, xr, cy, look.cap1);
+    /* inside the screen (N64: Star instead of ZL) */
+    const RwItem second[] = { { 0, capHold, 0 }, { rw.n64 ? 6 : 1, NULL, 9 }, { 0, capRewind, 9 },
                               { 0, capHold, 34 }, { 2, NULL, 9 }, { 0, capFF, 9 },
                               { 4, NULL, 34 }, { 0, capBack, 9 } };
     Rw_Row(font, k, second, 8, xr, cy, look.cap2);
@@ -740,6 +770,8 @@ bool Rewind_MenuTap(void) { return false; }
 bool Rewind_Session(void) { return false; }
 bool Rewind_NeedsDraw(void) { return false; }
 bool Rewind_LiveFrame(Texture2D *t, Rectangle *r) { (void)t; (void)r; return false; }
+void Rewind_SetN64(bool on) { (void)on; }
+void Rewind_SetStarFont(Font font) { (void)font; }
 void Rewind_BeginLocal(bool a, bool b, bool c, bool d, Rectangle e, int fw, int fh)
 { (void)a; (void)b; (void)c; (void)d; (void)e; (void)fw; (void)fh; }
 bool Rewind_IsLocal(void) { return false; }

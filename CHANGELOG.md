@@ -13,6 +13,13 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
   changed (pages found through the kernel's soft-dirty bits). The rewind
   screen now takes an in-process game's own frame size (640x480 here) instead
   of the NES's 256x240.
+- **N64 rewind controls for the 8BitDo N64 mod kit (S mode).** Z (it
+  arrives as ZL) is only the game's: a Z tap no longer opens the rewind
+  screen, Z+ZR is no Suspend Menu (the Home button opens it), and ZR no
+  longer doubles as Z. A tap of ZR opens the rewind screen; inside it Star
+  (read from the raw joystick, button 5 = Capture) rewinds, ZR
+  fast-forwards, B closes. The N64 captions show Star (nf-fa-star) / ZR / B.
+  Other systems are unchanged.
 - **Super Mario Bros as a PC port (NES, SMB Vanilla).** The PC Ports tab's A
   gets it ready: in the background NSO downloads the official SMB Vanilla
   0.1.0 Linux release from its own project (Codeberg; sha256 checked, unpacked
