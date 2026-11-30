@@ -42,6 +42,7 @@
 #include "repos.h"
 #define PORTGET_IMPLEMENTATION
 #include "portget.h"
+#include "sm64src.h"
 #define COVERS_IMPLEMENTATION
 #include "covers.h"
 #define COVERREVEAL_IMPLEMENTATION
@@ -110,11 +111,12 @@ typedef struct {
 static System systems[] = {
     { &nes_platform,      nes_games,      &nes_game_count },
     { &snes_platform,     snes_games,     &snes_game_count },
-#if !defined(NSO_RELEASE) || defined(NSO_SHOW_ALL_SYSTEMS)
-    /* The bundled Mednafen has no N64 or GameCube core, so the release build
-     * hides these two systems (all their code stays; build with
-     * -DNSO_SHOW_ALL_SYSTEMS to show them). */
+    /* N64 in a release build: PC ports only (the bundled Mednafen has no N64 core); the PC Ports
+     * tab builds Super Mario 64 from its official source (portget.h). */
     { &n64_platform,      n64_games,      &n64_game_count },
+#if !defined(NSO_RELEASE) || defined(NSO_SHOW_ALL_SYSTEMS)
+    /* No GameCube core in the bundled Mednafen: the release build hides GameCube (all its code
+     * stays; build with -DNSO_SHOW_ALL_SYSTEMS to show it). */
     { &gamecube_platform, gamecube_games, &gamecube_game_count },
 #endif
     { &megadrive_platform, megadrive_games, &megadrive_game_count },
@@ -6585,6 +6587,61 @@ static const char *PortGet_Script =
     "  mv -f \"$f\" \"$dest/$file\"\n"
     "fi\n";
 
+/* A "build" port (SM64): the tools it needs first (missing ones -> missing.txt, exit 21), then the
+ * official source at its pin (sha256 checked) built with NSO's module sources (stage, written from
+ * sm64src.h) against the user's ROM (a symlink, only read). Only the two libraries stay in dest;
+ * the source, the build and the stage are deleted. Output -> dest/build.log, kept on failure. */
+static const char *PortGet_BuildScript =
+    "dest=$1; gurl=$2; gsha=$3; rom=$4; stage=$5; file=$6; gbin=$7\n"
+    "log=\"$dest/build.log\"; miss=\"$dest/missing.txt\"\n"
+    "mkdir -p \"$dest\" || exit 1\n"
+    "rm -f \"$miss\"\n"
+    "exec >\"$log\" 2>&1\n"
+    "case $dest in *' '*) at=${TMPDIR:-/tmp} ;; *) at=$dest ;; esac\n"   /* make cannot take spaces */
+    "tmp=$(mktemp -d \"$at/.nso-build.XXXXXX\") || exit 1\n"
+    "trap 'rm -rf \"$tmp\" \"$stage\"' EXIT\n"
+    "need=''\n"
+    "for c in cc c++ make python3 hexdump curl tar sha256sum sdl2-config; do\n"
+    "  command -v \"$c\" >/dev/null 2>&1 || need=\"$need $c\"\n"
+    "done\n"
+    "if command -v cc >/dev/null 2>&1; then\n"
+    "  sdlc=''; sdll=''\n"
+    "  if command -v sdl2-config >/dev/null 2>&1; then sdlc=$(sdl2-config --cflags); sdll=$(sdl2-config --libs); fi\n"
+    "  chk() {\n"
+    "    printf '#include <%s>\\nint main(void) { return 0; }\\n' \"$1\" >\"$tmp/t.c\"\n"
+    "    cc $2 -o \"$tmp/t\" \"$tmp/t.c\" $3 >/dev/null 2>&1 || need=\"$need $4\"\n"
+    "  }\n"
+    "  if [ -n \"$sdll\" ]; then chk SDL.h \"$sdlc\" \"$sdll\" SDL2-dev; fi\n"
+    "  chk GL/gl.h '' -lGL OpenGL-dev\n"
+    "  chk GL/glx.h '' -lGL GLX-dev\n"
+    "  chk X11/Xlib.h '' -lX11 X11-dev\n"
+    "  chk zlib.h '' -lz zlib-dev\n"
+    "fi\n"
+    "if [ -n \"$need\" ]; then\n"
+    "  echo \"missing:$need\"\n"
+    "  echo \"${need# }\" >\"$miss\"\n"
+    "  exit 21\n"
+    "fi\n"
+    "set -e\n"
+    "echo \"source: $gurl\"\n"
+    "curl -fsSL --max-time 900 --retry 2 -A nso -o \"$tmp/src.tar.gz\" \"$gurl\"\n"
+    "echo \"$gsha  $tmp/src.tar.gz\" | sha256sum -c\n"
+    "mkdir \"$tmp/src\"\n"
+    "tar --no-same-owner -xzf \"$tmp/src.tar.gz\" -C \"$tmp/src\" --strip-components=1\n"
+    "rm -f \"$tmp/src.tar.gz\"\n"
+    "ln -s \"$rom\" \"$tmp/baserom.z64\"\n"
+    "mkdir \"$tmp/nso\"\n"
+    "cp -R \"$stage/.\" \"$tmp/nso/\"\n"
+    "jobs=${NSO_BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}\n"
+    "nice -n 10 make -C \"$tmp/nso/embed/sm64\" -j\"$jobs\" SM64=\"$tmp/src\" SM64_ROM=\"$tmp/baserom.z64\"\n"
+    "for f in \"$gbin\" \"$file\"; do\n"
+    "  [ \"$(head -c 4 \"$tmp/nso/embed/sm64/build/$f\" | tail -c 3)\" = ELF ]\n"
+    "  cp -f \"$tmp/nso/embed/sm64/build/$f\" \"$tmp/$f.new\"\n"
+    "done\n"
+    "mv -f \"$tmp/$gbin.new\" \"$dest/$gbin\"\n"
+    "mv -f \"$tmp/$file.new\" \"$dest/$file\"\n"
+    "rm -f \"$log\"\n";
+
 static int PortGet_Index(const PortAsset *a) { return a ? (int)(a - port_assets) : -1; }
 
 static bool PortGet_Ready(const PortAsset *a)
@@ -6602,6 +6659,26 @@ static PgState PortGet_State(const PortAsset *a)
     return (i >= 0 && i < PG_MAX) ? pgState[i] : PG_IDLE;
 }
 
+static bool PortGet_RomSeen(const PortAsset *a, char *dst, size_t n);
+
+/* Writes NSO's SM64 module sources (sm64src.h) under stage for the build script. */
+static bool PortGet_WriteStage(const char *stage)
+{
+    for (int k = 0; k < sm64src_count; k++) {
+        char path[2400], dir[2400];
+        snprintf(path, sizeof(path), "%s/%s", stage, sm64src_files[k].path);
+        snprintf(dir, sizeof(dir), "%s", path);
+        char *slash = strrchr(dir, '/');
+        if (slash) { *slash = '\0'; EnsureDirectoryTree(dir); }
+        FILE *f = fopen(path, "wb");
+        if (!f) return false;
+        bool ok = fwrite(sm64src_files[k].data, 1, sm64src_files[k].size, f) == sm64src_files[k].size;
+        if (fclose(f) != 0) ok = false;
+        if (!ok) return false;
+    }
+    return true;
+}
+
 static void PortGet_Start(const PortAsset *a)
 {
 #ifndef _WIN32
@@ -6610,6 +6687,21 @@ static void PortGet_Start(const PortAsset *a)
     const char *env = getenv("NSO_PORTS_URL");
     char *argv[11];
     if (i < 0 || i >= PG_MAX || pgState[i] == PG_BUSY || PortGet_Ready(a)) return;
+    if (a->build) {
+        char rom[2048], stage[2200];
+        char *bargv[12];
+        if (!PortGet_RomSeen(a, rom, sizeof(rom))) return;
+        snprintf(dest, sizeof(dest), "%s", GetDataPath(a->dir));
+        snprintf(stage, sizeof(stage), "%s/.nso-compat", dest);
+        EnsureDirectoryTree(dest);
+        if (!PortGet_WriteStage(stage)) { pgState[i] = PG_FAIL; return; }
+        bargv[0] = "sh"; bargv[1] = "-c"; bargv[2] = (char *)PortGet_BuildScript; bargv[3] = "nso-port-build";
+        bargv[4] = dest; bargv[5] = (char *)a->gameUrl; bargv[6] = (char *)a->gameSha256; bargv[7] = rom;
+        bargv[8] = stage; bargv[9] = (char *)a->file; bargv[10] = (char *)a->gameBin; bargv[11] = NULL;
+        pgProc[i] = NsoSpawnArgv(NULL, bargv);
+        pgState[i] = NsoProcOk(pgProc[i]) ? PG_BUSY : PG_FAIL;
+        return;
+    }
     snprintf(prefix, sizeof(prefix), "%s", env && env[0] ? env : UPDATE_URL_PREFIX "releases/download/");
     if (!PortGet_Url(prefix, NSO_VERSION, a, url, sizeof(url))) return;
     snprintf(dest, sizeof(dest), "%s", GetDataPath(a->dir));
@@ -6647,6 +6739,40 @@ static bool PortGet_Rom(const PortAsset *a, const char *cfgValue, char *dst, siz
     }
     dst[0] = '\0';
     return false;
+}
+
+/* PortGet_Rom (no config key) for UI checks every frame: an N64 ROM is 8 MiB, so the answer is
+ * looked up again at most every 2 s per port. */
+static bool PortGet_RomSeen(const PortAsset *a, char *dst, size_t n)
+{
+    static double at[PG_MAX];
+    static bool ok[PG_MAX], seen[PG_MAX];
+    static char path[PG_MAX][1024];
+    int i = PortGet_Index(a);
+    if (i < 0 || i >= PG_MAX) return PortGet_Rom(a, NULL, dst, n);
+    double now = GetTime();
+    if (!seen[i] || now - at[i] > 2.0 || now < at[i]) {
+        ok[i] = PortGet_Rom(a, NULL, path[i], sizeof(path[i]));
+        at[i] = now;
+        seen[i] = true;
+    }
+    snprintf(dst, n, "%s", ok[i] ? path[i] : "");
+    return ok[i];
+}
+
+/* Why a build port failed: the tools it is missing (its missing.txt), if that was it. */
+static bool PortGet_Missing(const PortAsset *a, char *dst, size_t n)
+{
+    char rel[512];
+    if (!a || !a->build || n == 0) return false;
+    snprintf(rel, sizeof(rel), "%s/missing.txt", a->dir);
+    FILE *f = fopen(GetDataPath(rel), "r");
+    dst[0] = '\0';
+    if (!f) return false;
+    if (!fgets(dst, (int)n, f)) dst[0] = '\0';
+    fclose(f);
+    dst[strcspn(dst, "\r\n")] = '\0';
+    return dst[0] != '\0';
 }
 
 /* At startup, before any cover is loaded: apply each system's saved order. */
@@ -7785,7 +7911,11 @@ static bool StartEmbeddedGame(const GameEntry *game) {
     text[n] = '\0';
     const PortAsset *pa = PortGet_ForModule(game->dir, game->binary);
     if (!Cfg_Get(text, game->embedRomKey, rom, sizeof(rom))) rom[0] = '\0';
-    if (pa) {   /* found by its SHA-1, only read */
+    if (pa && pa->build) {   /* built here: the game (and its assets) is in the library; data = its save folder */
+        if (rom[0]) snprintf(romPath, sizeof(romPath), "%s", rom[0] == '/' ? rom : GetDataPath(rom));
+        else snprintf(romPath, sizeof(romPath), "%s", GetDataPath(pa->dataDir));
+        EnsureDirectoryTree(romPath);
+    } else if (pa) {   /* found by its SHA-1, only read */
         if (!PortGet_Rom(pa, rom, romPath, sizeof(romPath))) { stateLoadPath[0] = '\0'; return false; }
     } else {
         if (!rom[0]) { stateLoadPath[0] = '\0'; return false; }

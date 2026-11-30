@@ -2,8 +2,9 @@
 
 NSO is a Nintendo Switch Online-style launcher, written in C with Raylib.
 This release plays emulated games with the bundled Mednafen: NES, SNES, and
-Mega Drive. (N64 and GameCube have no Mednafen core and are hidden in the
-release build.) Put legally obtained ROMs in each system's folder under `roms/`.
+Mega Drive, and N64 PC ports (Super Mario 64, built on your machine; N64 has
+no Mednafen core, so it shows only the PC Ports tab). GameCube is hidden in
+the release build. Put legally obtained ROMs in each system's folder under `roms/`.
 Cover images are not shipped; scrape them from the Emulated tab of the
 status menu (S).
 
@@ -105,6 +106,21 @@ copied). It runs inside NSO's window with the same Suspend Menu (End / Guide or
 ZL+ZR), suspend points, CRT Geometry, captions, and the Switch-style rewind /
 fast-forward screen as emulated NES games (tap ZL / ZR or Backspace / Insert;
 600 frames of history kept by NSO). SMB1 only.
+
+**Super Mario 64 PC port (N64):** put your own Super Mario 64 (USA) `.z64` in
+`roms/N64/` (found by SHA-1, only read), then in the N64 PC Ports tab A on
+sm64ex builds it on your machine: NSO first checks the tools the build needs
+(`cc`, `c++`, `make`, `python3`, `hexdump`, `curl`, `tar`, `sha256sum`,
+`sdl2-config`, and the SDL2, OpenGL/GLX, X11 and zlib development headers) and
+names any that are missing; then it downloads sm64ex's official source at a
+pinned commit from its own project (github.com/sm64pc/sm64ex, sha256 checked),
+builds it together with NSO's own module (its source is inside `nso`) and the
+assets from your ROM, keeps only `libsm64mod.so` and `libsm64game.so` in
+`ports/sm64/`, and deletes the source and the build. A few minutes; the state
+line reads "Getting ready..." meanwhile. If the build fails, the line says so
+and `ports/sm64/build.log` is kept. Saves go to `saves/n64/sm64ex/`. In game:
+the Suspend Menu (Home), suspend points, and the rewind / fast-forward screen
+(tap ZR; Star rewinds, ZR fast-forwards, B closes).
 
 ![Port status overlay](docs/screenshots/port-status.png)
 
@@ -246,7 +262,7 @@ Open a system, press O for the sidebar and pick **Settings** (per-system
 options such as Pixel Perfect, Scanlines, CRT Geometry, Show controls and the
 controller map). The language is set with `language=pt-BR` (or `en`) in
 `config/nso.cfg`. The N64 / GameCube / source-port / recompilation sections
-below describe the source tree; the release build hides N64 and GameCube and
+below describe the source tree; the release build hides GameCube (N64 shows its PC Ports tab only) and
 the Recompilation / Native source port statistics (build with
 `-DNSO_SHOW_ALL_SYSTEMS` to show them).
 

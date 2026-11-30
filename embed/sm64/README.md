@@ -45,3 +45,10 @@ audio and controller backends.
   aborts NSO.
 
     make -C embed/sm64          # or: make embed
+    make -C embed/sm64 install  # both libraries into ports/sm64, where NSO runs SM64 from
+
+The release builds this on the user's machine: these sources (and
+`embed/nsomod.h`) are built into `nso` (`src/sm64src.h`); the PC Ports tab's A
+writes them to a staging folder, downloads sm64ex at the pin, runs this
+Makefile with `SM64=` / `SM64_ROM=`, keeps the two libraries in `ports/sm64/`
+and deletes the rest (`PortGet_BuildScript` in src/main.c).

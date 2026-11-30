@@ -55,6 +55,10 @@ static bool Status_TabShown(int t) {
 #ifndef STATUS_DECOMPS_TAB
     if (t == STATUS_TAB_DECOMPS) return false;
 #endif
+#if defined(NSO_RELEASE) && !defined(NSO_SHOW_ALL_SYSTEMS)
+    /* N64 in a release build has PC ports only (no N64 core): just their tab */
+    if (strcmp(ActiveSystem()->platform->id, "n64") == 0) return t == STATUS_TAB_PORTS && statusPortN > 0;
+#endif
     if (t == STATUS_TAB_PORTS) return statusPortN > 0;   /* none (Mega Drive): no tab */
     return t >= 0 && t < STATUS_TAB_COUNT;
 }
@@ -124,6 +128,7 @@ static void Status_Open(void) {
     statusPortTop = 0;
     Status_PortsRefresh();
     statusPortNeedRefresh = 0;
+    if (!Status_TabShown(statusTab)) statusTab = STATUS_TAB_PORTS;   /* release N64 */
     memset(statusCounts, 0, sizeof(statusCounts));
     const System *sys = ActiveSystem();
     statusSystemName = sys->platform->name ? sys->platform->name : "";
@@ -260,7 +265,9 @@ static bool Status_XPressed(void) {
 static const PortAsset *Status_PortGettable(void) {
     if (statusTab != STATUS_TAB_PORTS || statusPortN <= 0) return NULL;
     const PortAsset *pa = PortGet_ForRepoDir(nso_repos[statusPorts[statusPortRow]].dir);
-    return (pa && !PortGet_Ready(pa) && PortGet_State(pa) != PG_BUSY) ? pa : NULL;
+    char rom[1024];
+    if (!pa || PortGet_Ready(pa) || PortGet_State(pa) == PG_BUSY) return NULL;
+    return (!pa->build || PortGet_RomSeen(pa, rom, sizeof(rom))) ? pa : NULL;   /* built from the user's ROM */
 }
 
 static const char *Status_LegendText(void) {
@@ -687,12 +694,19 @@ static void Status_DrawPorts(Font font, Rectangle card, float lw, float a,
         char status[192] = "";
         const PortAsset *pa = PortGet_ForRepoDir(nso_repos[repo].dir);
         if (pa) {   /* NSO gets it ready itself */
-            char romAt[1024];
+            char romAt[1024], why[160];
             PgState st = PortGet_State(pa);
             if (st == PG_BUSY) snprintf(status, sizeof(status), "%s", T(S_PORT_GETTING));
+            else if (pa->build && PortGet_Ready(pa)) snprintf(status, sizeof(status), "%s", T(S_PORT_READY));
+            else if (pa->build && st == PG_FAIL && PortGet_Missing(pa, why, sizeof(why)))
+                snprintf(status, sizeof(status), T(S_PORT_MISSING), why);
+            else if (pa->build && st == PG_FAIL)
+                snprintf(status, sizeof(status), T(S_PORT_BUILD_FAILED), pa->dir);
+            else if (pa->build && !PortGet_RomSeen(pa, romAt, sizeof(romAt)))
+                snprintf(status, sizeof(status), T(S_PORT_BUILD_NEEDS_ROM), pa->romDir);
             else if (!PortGet_Ready(pa))
                 snprintf(status, sizeof(status), "%s", T(st == PG_FAIL ? S_PORT_FAILED : S_PORT_NOT_READY));
-            else if (!PortGet_Rom(pa, NULL, romAt, sizeof(romAt)))
+            else if (!PortGet_RomSeen(pa, romAt, sizeof(romAt)))
                 snprintf(status, sizeof(status), T(S_PORT_NEEDS_ROM), pa->romDir);
             else snprintf(status, sizeof(status), "%s", T(S_PORT_READY));
         } else if (repo >= 0 && repo < REPO_MAX) Msg_Format(&repoMsg[repo], status, sizeof(status));

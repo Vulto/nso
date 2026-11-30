@@ -35,6 +35,16 @@ int main(void)
     CHECK(PortGet_ForModule("embed/mm3", "build/libmm3mod.so") == NULL);
     CHECK(PortGet_Url("https://github.com/Vulto/nso/releases/download/", "0.2.1", a, url, sizeof(url)));
     CHECK(strcmp(url, "https://github.com/Vulto/nso/releases/download/v0.2.1/nso-compat-smb-linux-x86_64.tar.gz") == 0);
+    CHECK(a && !a->build);
+
+    /* SM64: built here from sm64ex's own source at the pin, against the user's US .z64 */
+    const PortAsset *m = PortGet_ForRepoDir("repos/n64/sm64ex");
+    CHECK(m && strcmp(m->id, "sm64") == 0 && m->build == 1);
+    CHECK(PortGet_ForModule("ports/sm64", "libsm64mod.so") == m);
+    CHECK(m && strcmp(m->gameUrl, "https://github.com/sm64pc/sm64ex/archive/d7ca2c04364a6dd0dac58b47151e04e26887e6f0.tar.gz") == 0);
+    CHECK(m && strlen(m->gameSha256) == 64 && strcmp(m->gameBin, "libsm64game.so") == 0);
+    CHECK(m && m->romSize == 8388608 && strcmp(m->romSha1, "9bef1128717f958171a4afac3ed78ee2bb4e86ce") == 0);
+    CHECK(m && strcmp(m->romDir, "roms/N64") == 0 && m->dataDir && strcmp(m->dataDir, "saves/n64/sm64ex") == 0);
 
     /* ROM search: size, then SHA-1; a test asset over a temp tree */
     char root[] = "/tmp/portget_testXXXXXX", sub[256], f1[300], f2[300], found[600];
@@ -45,7 +55,7 @@ int main(void)
     snprintf(f2, sizeof(f2), "%s/right.nes", sub);
     FILE *f = fopen(f1, "wb"); fwrite("abd", 1, 3, f); fclose(f);
     f = fopen(f2, "wb"); fwrite("abc", 1, 3, f); fclose(f);
-    PortAsset t = { "x", "t", "d", "m", "u", "s", "b", root, 3, "a9993e364706816aba3e25717850c26c9cd0d89d" };
+    PortAsset t = { "x", "t", "d", "m", "u", "s", "b", root, 3, "a9993e364706816aba3e25717850c26c9cd0d89d", 0, NULL };
     CHECK(PortGet_RomOk(&t, f2));
     CHECK(!PortGet_RomOk(&t, f1));
     CHECK(PortGet_FindRom(&t, root, found, sizeof(found)) && strcmp(found, f2) == 0);

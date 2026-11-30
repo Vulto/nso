@@ -6,6 +6,10 @@
  * module for it (`file` in `dir`), a separate asset of each NSO release
  * ("nso-compat-<id>-linux-x86_64.tar.gz", `make port-assets`). The module runs the official
  * binary. The user's own ROM is found by its SHA-1 under roms/<System>/ and only read, never copied.
+ * A "build" port (build = 1, SM64) has no official binary: getting it ready downloads the port's
+ * official source at a pinned commit (gameUrl / gameSha256), checks the tools it needs, builds it
+ * with NSO's own module sources (built into nso, sm64src.h) against the user's ROM, keeps only the
+ * two libraries (file and gameBin, in dir) and deletes the source and the build.
  * Pure C (file reads only); unit-tested in portget_test.c. */
 #ifndef NSO_PORTGET_H
 #define NSO_PORTGET_H
@@ -25,6 +29,8 @@ typedef struct {
     const char *romDir;    /* NSO-relative folder searched for the ROM */
     long romSize;          /* bytes */
     const char *romSha1;   /* lowercase hex of the whole file */
+    int build;             /* 1: built here from gameUrl (the official source); gameBin = its 2nd file */
+    const char *dataDir;   /* build ports: the game's own save folder (NSO-relative), the module's data */
 } PortAsset;
 
 extern const PortAsset port_assets[];
@@ -62,7 +68,14 @@ const PortAsset port_assets[] = {
       "https://codeberg.org/dannysp/SMB-Vanilla/releases/download/v0.1.0/smb-vanilla-linux-x64_0.1.0.tar.gz",
       "f049617a31d111c24c25e6012e018f50445d57b4518411d2142ab5ee4ca5a6ef",
       "smb-vanilla-linux-x64_0.1.0/smbvanilla",
-      "roms/NES", 40976, "ea343f4e445a9050d4b4fbac2c77d0693b1d0922" },
+      "roms/NES", 40976, "ea343f4e445a9050d4b4fbac2c77d0693b1d0922", 0, NULL },
+    /* Super Mario 64: sm64ex (sm64pc) at d7ca2c0, built here with embed/sm64 (libsm64mod.so, NSO's
+     * module, and libsm64game.so, the game with its assets from the user's ROM); the US cart, .z64 */
+    { "repos/n64/sm64ex", "sm64", "ports/sm64", "libsm64mod.so",
+      "https://github.com/sm64pc/sm64ex/archive/d7ca2c04364a6dd0dac58b47151e04e26887e6f0.tar.gz",
+      "a69ccba2db0f590a9a3349828f9e6461c16bb1e83797abaa558835292ba0d35d",
+      "libsm64game.so",
+      "roms/N64", 8388608, "9bef1128717f958171a4afac3ed78ee2bb4e86ce", 1, "saves/n64/sm64ex" },
 };
 const int port_asset_count = (int)(sizeof(port_assets) / sizeof(port_assets[0]));
 

@@ -4,6 +4,20 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **N64 in the release build, with Super Mario 64 built on the user's
+  machine.** N64 is no longer hidden (GameCube still is); its status menu
+  shows only the PC Ports tab. A on sm64ex checks the build tools first
+  (missing ones are named on the state line), then downloads sm64ex's
+  official source at d7ca2c0 (sha256 checked), builds it with NSO's own
+  module sources, which are built into `nso` (src/sm64src.h, C23 `#embed`
+  of embed/sm64 and embed/nsomod.h), against the user's ROM from
+  `roms/N64/` (SHA-1, read only), keeps only `ports/sm64/libsm64mod.so` and
+  `libsm64game.so` and deletes the source and the build; a failed build
+  keeps `ports/sm64/build.log`. No release asset: NSO ships none of sm64ex.
+  Dev trees: `make -C embed/sm64 install` puts the two libraries in
+  `ports/sm64/` (the SM64 card now runs from there); `n64.sm64_dir` still
+  picks the save folder when set.
+
 - **Rewind and fast forward in Super Mario 64 (N64, sm64ex in NSO's
   window).** The same screen, captions and controls as the emulated games: a
   tap of ZL / ZR or Backspace / Insert opens it, hold to rewind / fast-forward,

@@ -121,8 +121,8 @@ const GamePipeline gs_pipelines[] = {
     { "n64", "Super Mario 64", "sm64",
       "https://github.com/sm64pc/sm64ex.git", "repos/n64/sm64ex", "d7ca2c0",
       "{ [ -e repos/n64/sm64ex/baserom.us.z64 ] || ln -sf \"$ROM\" repos/n64/sm64ex/baserom.us.z64; }"
-      " && make -C embed/sm64",
-      "embed/sm64/build/libsm64mod.so", "n64.sm64_dir", "saves/n64/sm64ex", NULL },
+      " && make -C embed/sm64 install",
+      "ports/sm64/libsm64mod.so", "n64.sm64_dir", "saves/n64/sm64ex", NULL },
     /* N64Recomp port, spawned from its tree (assets/ and recompcontrollerdb.txt
      * are read from the working directory). The US 1.1 ROM goes, in .z64 order,
      * where the launcher's APP_FOLDER_PATH (GameEntry.appDir) points: the port

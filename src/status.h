@@ -46,6 +46,7 @@ static const StatusDir status_dirs[] = {
     { "repos/snes/sm", ST_NATIVE },
     { "embed/starfox", ST_RECOMP },
     { "embed/sm64", ST_NATIVE },
+    { "ports/sm64", ST_NATIVE },
     { "repos/n64/soh-src", ST_NATIVE },
     { "repos/n64/2s2h-src/build-cmake/mm", ST_NATIVE },
     { "repos/n64/perfect_dark-src", ST_NATIVE },

@@ -7,7 +7,9 @@ HDRS := src/nso.h src/launch.h src/scrape.h src/systems/nes.h src/systems/snes.h
 HDRS += src/gamesel.h src/gamesel_ui.h src/hide.h src/fav.h src/covers.h src/sneslist.h src/syslist.h
 HDRS += src/status.h src/statuspanel.h src/enteranim.h src/rewindanim.h src/rewind.h src/crtgeom.h src/crtparams.h src/n64pad.h
 HDRS += src/update.h src/padmap.h src/padui.h src/jspad.h src/version.h src/version_ui.h src/sysstatus.h
-HDRS += src/romid.h src/catpick.h src/portget.h
+HDRS += src/romid.h src/catpick.h src/portget.h src/sm64src.h
+# built into nso (sm64src.h): the PC Ports tab builds SM64 from them on the user's machine
+HDRS += embed/sm64/Makefile embed/sm64/sm64mod.c embed/sm64/sm64glue.c embed/sm64/reloc.h
 
 ifeq ($(OS),Windows_NT)
 WINCC := $(CC)
@@ -65,6 +67,8 @@ dist/$(RELEASE_NAME).tar.gz: dist/nso nso-norumble.so README.md CHANGELOG.md
 # PC ports NSO gets ready by itself (src/portget.h). NSO never ships a port: the user's NSO downloads
 # the port's official release from its own project, plus this asset, attached to the NSO release
 # (vVERSION) next to the NSO tarball. It holds only NSO's own compatibility module (embed/<id>).
+# SM64 has no asset: NSO's module sources are built into nso (src/sm64src.h) and the user's NSO
+# builds them with sm64ex's official source against the user's own ROM (portget.h "build" port).
 PORT_ASSETS := dist/ports/nso-compat-smb-linux-x86_64.tar.gz
 port-assets: $(PORT_ASSETS)
 
@@ -91,7 +95,7 @@ embed:
 	$(MAKE) -C embed/smw
 	cmake -S repos/snes/starfox-recomp -B repos/snes/starfox-recomp/build -DCMAKE_BUILD_TYPE=Release
 	cmake --build repos/snes/starfox-recomp/build --target StarFoxNSOMod --parallel
-	$(MAKE) -C embed/sm64
+	$(MAKE) -C embed/sm64 install
 	$(MAKE) -C embed/starship
 	cmake -S repos/n64/aerogauge-recomp -B repos/n64/aerogauge-recomp/build -DCMAKE_BUILD_TYPE=Release
 	cmake --build repos/n64/aerogauge-recomp/build --target aerogauge_nso --parallel

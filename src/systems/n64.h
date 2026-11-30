@@ -22,11 +22,11 @@ PlatformEntry n64_platform = {
 };
 
 GameEntry n64_games[] = {
-    {   /* sm64ex (repos/n64/sm64ex) inside NSO's window: `make embed` */
+    {   /* sm64ex inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/sm64 install` */
         .title = "Super Mario 64",
         .boxartPath = "assets/images/systems/n64/sm64.png",
-        .dir = "embed/sm64",
-        .binary = "build/libsm64mod.so",
+        .dir = "ports/sm64",
+        .binary = "libsm64mod.so",
         .stateDir = "saves/n64/sm64",
         .orient = SLOT_ORIENT_INHERIT,
         .embedRomKey = "n64.sm64_dir",   /* EEPROM save + sm64config.txt; ROM for the build */
