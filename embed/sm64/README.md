@@ -30,6 +30,15 @@ audio and controller backends.
   4-aligned word that pointed into either library. A state fits only the
   build that wrote it (GNU build-id of both libraries). After a rebuild, old suspend points are
   refused, not loaded.
+- **Rewind / fast forward:** `nsomod_snapshot` (embed/nsomod.h) for NSO's
+  rewind screen. The state is the same ~24 MB as a suspend point, so NSO's
+  ring keeps a 16-byte ticket per frame and the module keeps the states: a
+  copy of the newest one and, for each frame, the 64-byte pieces that frame
+  changed, as they were before (at most 640 frames and 192 MB, the oldest go
+  first). The changed pages come from `/proc/self/pagemap` soft-dirty bits,
+  reset through `/proc/self/clear_refs`; without them every page is
+  compared. Within a run nothing moves, so nothing is relocated. A suspend
+  point load or a restart starts the history over.
 - **Pin:** written against sm64ex `d7ca2c0`; `make` notes a different HEAD.
 - Console output of the port is dropped (link-time wraps). `sys_fatal`
   returns to NSO and leaves the module dead. An `assert` in the port still

@@ -4,6 +4,15 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Rewind and fast forward in Super Mario 64 (N64, sm64ex in NSO's
+  window).** The same screen, captions and controls as the emulated games: a
+  tap of ZL / ZR or Backspace / Insert opens it, hold to rewind / fast-forward,
+  a tap steps one thumbnail, B closes it. The module keeps the history itself
+  (embed/sm64/sm64mod.c): NSO's ring holds a 16-byte ticket per frame, the
+  module a copy of the newest state and, per frame, only the bytes that frame
+  changed (pages found through the kernel's soft-dirty bits). The rewind
+  screen now takes an in-process game's own frame size (640x480 here) instead
+  of the NES's 256x240.
 - **Super Mario Bros as a PC port (NES, SMB Vanilla).** The PC Ports tab's A
   gets it ready: in the background NSO downloads the official SMB Vanilla
   0.1.0 Linux release from its own project (Codeberg; sha256 checked, unpacked

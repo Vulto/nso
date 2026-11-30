@@ -46,8 +46,8 @@ bool Rewind_NeedsDraw(void);
 bool Rewind_LiveFrame(Texture2D *tex, Rectangle *src);
 void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const char *capRewind, const char *capFF,
                  const char *capBack);
-/* Local mode (in-process games): pic = where the game is drawn on screen. */
-void Rewind_BeginLocal(bool pixel, bool scanlines, bool crtgeom, bool showControls, Rectangle pic);
+/* Local mode (in-process games): pic = where the game is drawn on screen; fw x fh = its frame size. */
+void Rewind_BeginLocal(bool pixel, bool scanlines, bool crtgeom, bool showControls, Rectangle pic, int fw, int fh);
 bool Rewind_IsLocal(void);
 /* The rewind screen covers the game (draw it instead of the game's own picture). */
 bool Rewind_HidesGame(void);
@@ -118,6 +118,9 @@ static struct {
     int picX, picY, picW, picH;
     bool local;      /* in-process game: the header below lives in memory, keys are flags */
     Rectangle localPic;
+    int fw, fh;      /* the largest frame: Mednafen's RW_FW x RW_FH, or the in-process game's own */
+    size_t frameBytes;
+    uint8_t *upBuf;  /* Rewind_UploadLive's copy of the live frame */
 } rw;
 
 static int Rewind_XError(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
@@ -205,6 +208,10 @@ static void Rewind_Unload(void)
         for (int i = 0; i < RW_SLOTS; i++) UnloadTexture(rw.slotTex[i]);
         rw.texOk = false;
     }
+    if (rw.upBuf) {
+        free(rw.upBuf);
+        rw.upBuf = NULL;
+    }
 }
 
 void Rewind_End(void)
@@ -226,6 +233,9 @@ void Rewind_Begin(const char *shmPath, const char *menuDir, bool pixel, bool sca
     memset(&rw, 0, sizeof(rw));
     snprintf(rw.shmPath, sizeof(rw.shmPath), "%s", shmPath);
     snprintf(rw.menuDir, sizeof(rw.menuDir), "%s", menuDir);
+    rw.fw = RW_FW;
+    rw.fh = RW_FH;
+    rw.frameBytes = RW_FRAME_BYTES;
     rw.pixel = pixel;
     rw.scanlines = scanlines;
     rw.crtgeom = crtgeom;
@@ -275,7 +285,9 @@ static void Rewind_Open(void)
 static void Rewind_Textures(void)
 {
     if (rw.texOk) return;
-    Image img = GenImageColor(RW_FW, RW_FH, BLACK);
+    if (!rw.upBuf) rw.upBuf = malloc(rw.frameBytes);
+    if (!rw.upBuf) return;
+    Image img = GenImageColor(rw.fw, rw.fh, BLACK);
     rw.liveTex = LoadTextureFromImage(img);
     for (int i = 0; i < RW_SLOTS; i++) rw.slotTex[i] = LoadTextureFromImage(img);
     UnloadImage(img);
@@ -289,12 +301,12 @@ static void Rewind_Textures(void)
  * again next frame), so a half-written picture is never shown. */
 static void Rewind_UploadLive(void)
 {
-    static uint8_t buf[RW_FRAME_BYTES];
+    uint8_t *buf = rw.upBuf;
     const uint8_t *base = (const uint8_t *)rw.map + RW_HEAD;
     uint32_t seq = __atomic_load_n(&rw.shm->seq, __ATOMIC_ACQUIRE);
     if (seq == rw.seenSeq || (seq & 1u)) return;
     uint32_t w = rw.shm->w, h = rw.shm->h;
-    if (!w || !h || w > RW_FW || h > RW_FH) return;
+    if (!buf || !w || !h || w > (uint32_t)rw.fw || h > (uint32_t)rw.fh) return;
     memcpy(buf, base, (size_t)w * h * 4);
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     if (__atomic_load_n(&rw.shm->seq, __ATOMIC_ACQUIRE) != seq) return;
@@ -441,7 +453,7 @@ static uint32_t rwNearSeen, rwNearValid, rwNearFrame;
     for (int i = 0; i < RW_NEAR; i++)
         if (rwNearValid & (1u << i) && rw.liveW && rw.liveH)
             UpdateTextureRec(rwNearTex[i], (Rectangle){ 0, 0, (float)rw.liveW, (float)rw.liveH },
-                             base + (size_t)RW_FRAME_BYTES * (1 + RW_SLOTS + i));
+                             base + rw.frameBytes * (1 + RW_SLOTS + i));
 }
 /* slots -2..2 around cx, shifted by `shift` slots during a tap's slide */
 [[maybe_unused]] static void Rewind_NearDraw(Rectangle src, float cx, float ty, float tw, float th, float step, float shift, float alpha)
@@ -476,15 +488,20 @@ bool Rewind_MenuTap(void)
 }
 
 /* ---- local mode (in-process games) ---- */
-void Rewind_BeginLocal(bool pixel, bool scanlines, bool crtgeom, bool showControls, Rectangle pic)
+void Rewind_BeginLocal(bool pixel, bool scanlines, bool crtgeom, bool showControls, Rectangle pic, int fw, int fh)
 {
     Rewind_End();
-    size_t want = RW_HEAD + (size_t)RW_FRAME_BYTES * (1 + RW_SLOTS);
+    if (fw <= 0 || fh <= 0) return;
+    size_t frameBytes = (size_t)fw * (size_t)fh * 4;
+    size_t want = RW_HEAD + frameBytes * (1 + RW_SLOTS);
     void *m = calloc(1, want);
     if (!m) return;
     memset(&rw, 0, sizeof(rw));
     rw.local = true;
     rw.localPic = pic;
+    rw.fw = fw;
+    rw.fh = fh;
+    rw.frameBytes = frameBytes;
     rw.map = m;
     rw.mapSize = want;
     rw.shm = m;
@@ -523,7 +540,7 @@ unsigned Rewind_LocalHistory(void) { return (rw.session && rw.local && rw.shm) ?
 /* As Mednafen's NsoRw_Frame: counters, then the frame (RGBA) and every stride-th one as a thumbnail. */
 void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound)
 {
-    if (!rw.session || !rw.local || !rw.shm || !rgb24 || w <= 0 || h <= 0 || w > RW_FW || h > RW_FH) return;
+    if (!rw.session || !rw.local || !rw.shm || !rgb24 || w <= 0 || h <= 0 || w > rw.fw || h > rw.fh) return;
     volatile RewindShm *s = rw.shm;
     uint8_t *live = (uint8_t *)rw.map + RW_HEAD;
     bool due = false;
@@ -549,7 +566,7 @@ void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound)
     s->h = (uint32_t)h;
     if (due) {
         unsigned slot = s->head;
-        memcpy(live + (size_t)RW_FRAME_BYTES * (1 + slot), live, (size_t)w * h * 4);
+        memcpy(live + rw.frameBytes * (1 + slot), live, (size_t)w * h * 4);
         s->slot_frame[slot] = s->frame;
         s->head = (slot + 1) % RW_SLOTS;
     }
@@ -681,7 +698,7 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
                 if (a <= 0.003f) continue;
                 if (rw.slotLoaded[i] != sf) {
                     UpdateTextureRec(rw.slotTex[i], (Rectangle){ 0, 0, (float)rw.liveW, (float)rw.liveH },
-                                     base + (size_t)RW_FRAME_BYTES * (1 + i));
+                                     base + rw.frameBytes * (1 + i));
                     rw.slotLoaded[i] = sf;
                     SetTextureFilter(rw.slotTex[i], TEXTURE_FILTER_BILINEAR);
                 }
@@ -723,7 +740,8 @@ bool Rewind_MenuTap(void) { return false; }
 bool Rewind_Session(void) { return false; }
 bool Rewind_NeedsDraw(void) { return false; }
 bool Rewind_LiveFrame(Texture2D *t, Rectangle *r) { (void)t; (void)r; return false; }
-void Rewind_BeginLocal(bool a, bool b, bool c, bool d, Rectangle e) { (void)a; (void)b; (void)c; (void)d; (void)e; }
+void Rewind_BeginLocal(bool a, bool b, bool c, bool d, Rectangle e, int fw, int fh)
+{ (void)a; (void)b; (void)c; (void)d; (void)e; (void)fw; (void)fh; }
 bool Rewind_IsLocal(void) { return false; }
 bool Rewind_HidesGame(void) { return false; }
 void Rewind_LocalCtl(bool *p, bool *r, bool *f) { *p = *r = *f = false; }

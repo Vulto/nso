@@ -19,7 +19,9 @@
 #include "../nsomod.h"
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <link.h>
+#include <malloc.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -346,6 +348,231 @@ static bool state_head(StateHead *h, Lib *g, Lib *m) {
     return true;
 }
 
+/* ---- rewind history (nsomod_snapshot: NSO's rewind screen, src/rewind.h local mode) ----
+ * The same game library .data / .bss as a suspend point, but ~24 MB: what NSO keeps per frame is a
+ * 16-byte ticket and the states stay here. `shadow` is a copy of the state at the newest ticket; each
+ * ticket after the oldest keeps the bytes it changed, as they were before (64-byte pieces), so going
+ * back puts those bytes back one ticket at a time. The pages the game wrote since the last ticket come
+ * from the kernel's soft-dirty bits (/proc/self/pagemap, reset through /proc/self/clear_refs); where
+ * those cannot be read, every page is compared. Within one run the libraries do not move, so nothing
+ * is relocated. */
+#define RW_PAGE 4096u
+#define RW_PIECE 64u
+#define RW_KEEP 640              /* tickets kept: more than NSO's 600 frames */
+#define RW_BUDGET (192u << 20)   /* bytes of history kept at most (the oldest go first) */
+
+typedef struct { uint64_t run, seq; } RwTicket;   /* run 0 = no state */
+typedef struct { uintptr_t a, b; size_t off; } RwPage;   /* a page's part of the state and where it sits in shadow */
+
+static struct {
+    bool on;
+    uintptr_t lo[4], hi[4];
+    size_t base[4];
+    int n;
+    size_t total, npages;
+    RwPage *page;
+    uint8_t *shadow, *dirty, *tmp;
+    uint64_t *pme;
+    size_t tmpCap, used;
+    uint64_t run, top;
+    int nrec;
+    uint8_t *rec[RW_KEEP];   /* by seq % RW_KEEP: runs of { uint32 off, uint32 len, len old bytes } */
+    size_t recLen[RW_KEEP];
+} RW;
+static uint64_t rwRuns;
+
+static void rw_stop(void) {
+    for (int i = 0; i < RW_KEEP; i++) free(RW.rec[i]);
+    free(RW.page);
+    free(RW.shadow);
+    free(RW.dirty);
+    free(RW.tmp);
+    free(RW.pme);
+    bool had = RW.on;
+    memset(&RW, 0, sizeof RW);
+    if (had) malloc_trim(0);   /* the history's pages back to the system */
+}
+
+static void rw_clear_dirty(void) {
+    int fd = open("/proc/self/clear_refs", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    if (write(fd, "4", 1) != 1) {}
+    close(fd);
+}
+
+/* RW.dirty[i]: page i may differ from shadow (all of them without soft-dirty bits). */
+static void rw_find_dirty(void) {
+    int fd = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+    size_t i = 0;
+    for (int r = 0; r < RW.n; r++) {
+        uintptr_t p0 = RW.lo[r] / RW_PAGE, p1 = (RW.hi[r] + RW_PAGE - 1) / RW_PAGE;
+        size_t n = p1 - p0;
+        bool ok = fd >= 0 && pread(fd, RW.pme, n * 8, (off_t)(p0 * 8)) == (ssize_t)(n * 8);
+        for (size_t k = 0; k < n; k++, i++) RW.dirty[i] = !ok || (RW.pme[k] >> 55 & 1);
+    }
+    if (fd >= 0) close(fd);
+}
+
+static bool rw_start(void) {
+    Lib g;
+    rw_stop();
+    if (!lib_find(&g, gNsoMainPool)) return false;
+    size_t most = 0;
+    for (int r = 0; r < g.nrw; r++) {
+        RW.lo[r] = g.rw[r][0];
+        RW.hi[r] = g.rw[r][0] + g.rw[r][1];
+        RW.base[r] = RW.total;
+        RW.total += g.rw[r][1];
+        size_t n = (RW.hi[r] + RW_PAGE - 1) / RW_PAGE - RW.lo[r] / RW_PAGE;
+        RW.npages += n;
+        if (n > most) most = n;
+    }
+    RW.n = g.nrw;
+    RW.page = malloc(RW.npages * sizeof *RW.page);
+    RW.dirty = malloc(RW.npages);
+    RW.pme = malloc(most * 8);
+    RW.shadow = malloc(RW.total);
+    if (!RW.page || !RW.dirty || !RW.pme || !RW.shadow) { rw_stop(); return false; }
+    size_t i = 0;
+    for (int r = 0; r < RW.n; r++)
+        for (uintptr_t p = RW.lo[r] / RW_PAGE * RW_PAGE; p < RW.hi[r]; p += RW_PAGE, i++) {
+            RwPage *pg = &RW.page[i];
+            pg->a = p < RW.lo[r] ? RW.lo[r] : p;
+            pg->b = p + RW_PAGE > RW.hi[r] ? RW.hi[r] : p + RW_PAGE;
+            pg->off = RW.base[r] + (pg->a - RW.lo[r]);
+        }
+    for (int r = 0; r < RW.n; r++) memcpy(RW.shadow + RW.base[r], (const void *)RW.lo[r], RW.hi[r] - RW.lo[r]);
+    rw_clear_dirty();
+    RW.run = ++rwRuns;
+    RW.top = 1;
+    RW.on = true;
+    return true;
+}
+
+static bool rw_append(const void *p, size_t n) {
+    if (RW.used + n > RW.tmpCap) {
+        size_t cap = RW.tmpCap ? RW.tmpCap : 1u << 20;
+        while (cap < RW.used + n) cap *= 2;
+        uint8_t *t = realloc(RW.tmp, cap);
+        if (!t) return false;
+        RW.tmp = t;
+        RW.tmpCap = cap;
+    }
+    memcpy(RW.tmp + RW.used, p, n);
+    RW.used += n;
+    return true;
+}
+
+static void rw_drop_oldest(void) {
+    int at = (int)((RW.top - (uint64_t)RW.nrec + 1) % RW_KEEP);
+    free(RW.rec[at]);
+    RW.rec[at] = NULL;
+    RW.recLen[at] = 0;
+    RW.nrec--;
+}
+
+/* The state now becomes ticket top + 1: what changed since top, its older bytes kept. */
+static bool rw_next(void) {
+    rw_find_dirty();
+    RW.used = 0;
+    size_t runAt = 0, runEnd = 0;   /* the open run: its header in tmp, its end in shadow */
+    bool open_ = false, ok = true;
+    for (size_t i = 0; ok && i < RW.npages; i++) {
+        if (!RW.dirty[i]) continue;
+        const RwPage *pg = &RW.page[i];
+        uint8_t *mem = (uint8_t *)pg->a, *sh = RW.shadow + pg->off;
+        size_t len = pg->b - pg->a;
+        if (!memcmp(mem, sh, len)) continue;
+        for (size_t c = 0; ok && c < len; c += RW_PIECE) {
+            size_t n = len - c < RW_PIECE ? len - c : RW_PIECE;
+            if (!memcmp(mem + c, sh + c, n)) continue;
+            if (!open_ || runEnd != pg->off + c) {
+                uint32_t hd[2] = { (uint32_t)(pg->off + c), 0 };
+                runAt = RW.used;
+                ok = rw_append(hd, sizeof hd);
+                open_ = true;
+            }
+            ok = ok && rw_append(sh + c, n);
+            if (!ok) break;
+            uint32_t l;
+            memcpy(&l, RW.tmp + runAt + 4, 4);
+            l += (uint32_t)n;
+            memcpy(RW.tmp + runAt + 4, &l, 4);
+            runEnd = pg->off + c + n;
+            memcpy(sh + c, mem + c, n);
+        }
+    }
+    rw_clear_dirty();
+    uint8_t *rec = ok ? malloc(RW.used ? RW.used : 1) : NULL;
+    if (!rec) { rw_stop(); return false; }   /* shadow is half updated: start over */
+    memcpy(rec, RW.tmp, RW.used);
+    if (RW.nrec == RW_KEEP - 1) rw_drop_oldest();
+    size_t kept = RW.used;
+    for (int k = 0; k < RW_KEEP; k++) kept += RW.recLen[k];
+    while (RW.nrec > 0 && kept > RW_BUDGET) {
+        kept -= RW.recLen[(RW.top - (uint64_t)RW.nrec + 1) % RW_KEEP];
+        rw_drop_oldest();
+    }
+    RW.top++;
+    int at = (int)(RW.top % RW_KEEP);
+    free(RW.rec[at]);
+    RW.rec[at] = rec;
+    RW.recLen[at] = RW.used;
+    RW.nrec++;
+    if (RW.tmpCap > (8u << 20)) { free(RW.tmp); RW.tmp = NULL; RW.tmpCap = 0; }   /* a one-off big frame */
+    return true;
+}
+
+/* shadow bytes [off, off + len) into the game's memory */
+static void rw_put(size_t off, size_t len) {
+    for (int r = 0; r < RW.n && len; r++) {
+        size_t rl = RW.hi[r] - RW.lo[r];
+        if (off < RW.base[r] || off >= RW.base[r] + rl) continue;
+        size_t n = RW.base[r] + rl - off < len ? RW.base[r] + rl - off : len;
+        memcpy((void *)(RW.lo[r] + (off - RW.base[r])), RW.shadow + off, n);
+        off += n;
+        len -= n;
+    }
+}
+
+static bool sm64_snap_save(void *buf) {
+    RwTicket t = { 0, 0 };
+    bool ok = M.live && (RW.on ? rw_next() : rw_start());
+    if (ok) t = (RwTicket){ RW.run, RW.top };
+    memcpy(buf, &t, sizeof t);
+    return ok;
+}
+
+static bool sm64_snap_load(const void *buf) {
+    RwTicket t;
+    memcpy(&t, buf, sizeof t);
+    if (!M.live || !RW.on || t.run != RW.run || t.seq > RW.top || t.seq < RW.top - (uint64_t)RW.nrec) return false;
+    rw_find_dirty();   /* back to shadow (the newest ticket) where the game wrote since */
+    for (size_t i = 0; i < RW.npages; i++)
+        if (RW.dirty[i]) memcpy((void *)RW.page[i].a, RW.shadow + RW.page[i].off, RW.page[i].b - RW.page[i].a);
+    for (; RW.top > t.seq; RW.top--, RW.nrec--) {   /* then one ticket back at a time */
+        int at = (int)(RW.top % RW_KEEP);
+        const uint8_t *p = RW.rec[at], *end = p + RW.recLen[at];
+        while (p + 8 <= end) {
+            uint32_t off, len;
+            memcpy(&off, p, 4);
+            memcpy(&len, p + 4, 4);
+            memcpy(RW.shadow + off, p + 8, len);
+            rw_put(off, len);
+            p += 8 + len;
+        }
+        free(RW.rec[at]);
+        RW.rec[at] = NULL;
+        RW.recLen[at] = 0;
+    }
+    rw_clear_dirty();
+    M.count = M.head = 0;   /* the newer position's sound */
+    return true;
+}
+
+static const NsomodSnapshot SNAP = { sizeof(RwTicket), sm64_snap_save, sm64_snap_load };
+__attribute__((visibility("default"))) const NsomodSnapshot *nsomod_snapshot(void) { return &SNAP; }
+
 static bool sm64_state_save(const char *path) {
     StateHead h;
     Lib g, m;
@@ -388,6 +615,7 @@ static bool sm64_state_load(const char *path) {
     }
     free(buf);
     M.count = M.head = 0;   /* the old position's sound */
+    rw_stop();              /* the history led elsewhere: the next ticket starts over */
     return true;
 }
 
@@ -398,12 +626,13 @@ static void sm64_shutdown(void) {
         gl_pop();
     }
     gl_close();
+    rw_stop();
     memset(&M, 0, sizeof M);
 }
 
 static const NsomodApi API = {
     NSOMOD_API_VERSION, FB_W, FB_H, GAME_FPS, 2,
-    sm64_init, sm64_frame, sm64_audio_pull, sm64_state_save, sm64_state_load, sm64_shutdown,
+    sm64_init, sm64_frame, sm64_audio_pull, sm64_state_save, sm64_state_load, sm64_shutdown, false,
 };
 
 const NsomodApi *nsomod_get_api(void) { return &API; }

@@ -164,6 +164,8 @@ int Embed_ExternalResult(void);
 bool Embed_IsActive(void);
 /* The in-process game keeps a rewind history (its module exports nsomod_snapshot). */
 bool Embed_CanRewind(void);
+/* The in-process game's frame size (0 x 0 when none runs). */
+void Embed_FrameSize(int *w, int *h);
 /* Opens the Suspend Menu (ZL+ZR tap, rewind.h). */
 void Embed_OpenMenu(void);
 bool Embed_NeedsFastExit(void);
@@ -252,6 +254,7 @@ void Embed_Stop(void) {}
 void Embed_Unload(void) {}
 bool Embed_IsActive(void) { return false; }
 bool Embed_CanRewind(void) { return false; }
+void Embed_FrameSize(int *w, int *h) { *w = *h = 0; }
 void Embed_OpenMenu(void) {}
 bool Embed_NeedsFastExit(void) { return false; }
 bool Embed_IsParked(void) { return false; }
@@ -376,6 +379,12 @@ static void Embed_SnapBind(void)
 }
 
 bool Embed_CanRewind(void) { return embed.active && !embed.external && embed.snap && embed.ring; }
+
+void Embed_FrameSize(int *w, int *h)
+{
+    *w = embed.active ? embed.fbw : 0;
+    *h = embed.active ? embed.fbh : 0;
+}
 
 void Embed_OpenMenu(void)
 {

@@ -7805,9 +7805,11 @@ static bool StartEmbeddedGame(const GameEntry *game) {
     /* Rewind / fast forward (rewind.h local mode): the screen Mednafen games have */
     if (ok && Embed_CanRewind()) {
         float sw = (float)GetScreenWidth(), sh = (float)GetScreenHeight();
+        int fw, fh;
+        Embed_FrameSize(&fw, &fh);
         Rewind_BeginLocal(sysSettings[currentSystem].pixel, sysSettings[currentSystem].scanlines,
                           sysSettings[currentSystem].crtgeom && CrtGeom_Ready(), sysSettings[currentSystem].showControls,
-                          Embed_DestForScreen(ActiveEmbedScreen(), sw, sh, 256, 240));
+                          Embed_DestForScreen(ActiveEmbedScreen(), sw, sh, fw, fh), fw, fh);
     }
 #endif
     return ok;
