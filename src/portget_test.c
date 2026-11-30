@@ -46,6 +46,16 @@ int main(void)
     CHECK(m && m->romSize == 8388608 && strcmp(m->romSha1, "9bef1128717f958171a4afac3ed78ee2bb4e86ce") == 0);
     CHECK(m && strcmp(m->romDir, "roms/N64") == 0 && m->dataDir && strcmp(m->dataDir, "saves/n64/sm64ex") == 0);
 
+    /* Star Fox 64: built here from Starship's own source at the pin, against the user's US 1.0 or 1.1 .z64 */
+    const PortAsset *sf = PortGet_ForRepoDir("repos/n64/starship-src");
+    CHECK(sf && strcmp(sf->id, "starship") == 0 && sf->build == 1);
+    CHECK(PortGet_ForModule("ports/starship", "libstarshipmod.so") == sf);
+    CHECK(sf && strcmp(sf->gameUrl, "https://github.com/HarbourMasters/Starship/archive/3322643f0bbf80d2f8f7e1c0d2c4c578515f6c90.tar.gz") == 0);
+    CHECK(sf && strlen(sf->gameSha256) == 64 && strcmp(sf->gameBin, "libsf64game.so") == 0);
+    CHECK(sf && sf->romSize == 12582912 && strstr(sf->romSha1, "d8b1088520f7c5f81433292a9258c1184afa1457")
+          && strstr(sf->romSha1, "09f0d105f476b00efa5303a3ebc42e60a7753b7a"));
+    CHECK(sf && sf->dataDir && strcmp(sf->dataDir, "saves/n64/starship") == 0);
+
     /* ROM search: size, then SHA-1; a test asset over a temp tree */
     char root[] = "/tmp/portget_testXXXXXX", sub[256], f1[300], f2[300], found[600];
     CHECK(mkdtemp(root) != NULL);
@@ -59,6 +69,11 @@ int main(void)
     CHECK(PortGet_RomOk(&t, f2));
     CHECK(!PortGet_RomOk(&t, f1));
     CHECK(PortGet_FindRom(&t, root, found, sizeof(found)) && strcmp(found, f2) == 0);
+    t.romSha1 = "0000000000000000000000000000000000000000,a9993e364706816aba3e25717850c26c9cd0d89d";   /* any listed dump */
+    CHECK(PortGet_RomOk(&t, f2));
+    t.romSha1 = "a9993e364706816aba3e25717850c26c9cd0d89,0000000000000000000000000000000000000000";   /* whole hashes only */
+    CHECK(!PortGet_RomOk(&t, f2));
+    t.romSha1 = "a9993e364706816aba3e25717850c26c9cd0d89d";
     t.romSize = 4;
     CHECK(!PortGet_FindRom(&t, root, found, sizeof(found)));
     remove(f1); remove(f2); rmdir(sub); rmdir(root);

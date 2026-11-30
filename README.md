@@ -123,6 +123,27 @@ and `ports/sm64/build.log` is kept. Saves go to `saves/n64/sm64ex/`. In game:
 the Suspend Menu (Home), suspend points, and the rewind / fast-forward screen
 (tap ZR; Star rewinds, ZR fast-forwards, B closes).
 
+**Star Fox 64 PC port (N64, Starship):** put your own Star Fox 64 (USA) `.z64`,
+version 1.0 or 1.1 (the ones Starship supports), in `roms/N64/` (any
+subfolder; found by SHA-1, only read), then in the N64 PC Ports tab A on
+Starship builds it on your machine. NSO first checks the tools the build needs
+(`cc`, `c++`, `make`, `cmake`, `ninja`, `git`, `patch`, `pkg-config`, `curl`,
+`tar`, `sha256sum`, and the SDL2, libzip, nlohmann_json, tinyxml2, spdlog, Ogg,
+Vorbis, OpenGL/GLX, X11 and zlib development files) and names any that are
+missing; then it downloads Starship's official source at a pinned commit from
+its own project (github.com/HarbourMasters/Starship, with libultraship and
+Torch at the commits Starship pins, sha256 checked; Starship's CMake build
+fetches its other libraries itself with git), applies NSO's small patches,
+builds it with NSO's own module (its source is inside `nso`), makes the game's
+asset archive `sf64.o2r` from your ROM with Starship's own extractor (no
+dialog), keeps only `libstarshipmod.so`, `libsf64game.so`, `sf64.o2r` and
+`starship.o2r` in `ports/starship/`, and deletes the source and the build.
+Longer than SM64 (a big C++ build); the state line reads "Getting ready..."
+meanwhile, and a failed build keeps `ports/starship/build.log`. Saves and
+Starship's settings go to `saves/n64/starship/`. In game: the Suspend Menu
+(Home), suspend points, CRT Geometry, and the rewind / fast-forward screen
+(tap ZR; Star rewinds, ZR fast-forwards, B closes).
+
 ![Port status overlay](docs/screenshots/port-status.png)
 
 **Image scraping and Hide unplayable:** per-system settings.

@@ -4,6 +4,27 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Star Fox 64 in the release build, built on the user's machine
+  (Starship).** The N64 PC Ports tab has a Starship row; A checks the build
+  tools first (missing ones are named on the state line), then downloads
+  Starship's official source at 3322643 plus libultraship (eaaf9d0) and
+  Torch (cd92cc0) at the commits it pins (sha256 checked), applies NSO's
+  patches (embed/starship/patches: the NSO_BUILD switch, sf64.o2r looked
+  up beside the module too and never a ROM dialog, libultraship's frame /
+  audio / pad hooks), builds embed/starship against them, makes `sf64.o2r`
+  from the user's US 1.0 or 1.1 ROM found in `roms/N64/` (SHA-1, read only)
+  with Starship's ExtractAssets and `starship.o2r` with GeneratePortO2R,
+  keeps those and the two libraries in `ports/starship/` and deletes the
+  rest; a failed build keeps `ports/starship/build.log`. The build ports
+  are now one script with a recipe per port (embed/<id>/nso-build.sh); the
+  module sources and recipes are built into `nso` (src/portsrc.h, which
+  replaces src/sm64src.h). A port's ROM may be any of several dumps
+  (PortAsset.romSha1 takes a comma list). Star Fox 64 also gets rewind /
+  fast forward (the module keeps the history like SM64's, nsomod_snapshot).
+  Dev trees: `make -C embed/starship install` puts the libraries in
+  `ports/starship/` (the card now runs from there); `n64.starship_dir`
+  still picks the save folder, whose `sf64.o2r` / `starship.o2r` win.
+
 - **N64 release fixes.** The status menu (S) has the Emulated tab again (box
   art scraping, as on the other systems) next to PC Ports. A port that gets
   ready lists its system's grid again, so its card appears without a

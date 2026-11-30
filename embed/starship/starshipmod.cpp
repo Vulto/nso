@@ -1,12 +1,13 @@
-/* starshipmod.cpp - Star Fox 64 (Starship, repos/n64/starship-src) as an NSO
- * in-process module (embed/nsomod.h). The port's tree is never edited: its
- * objects are linked here (Makefile) in two libraries, libsf64game.so (every
- * decompiled C object: the game's variables) and libstarshipmod.so (libultraship,
- * the port glue and this file). libultraship runs a hidden SDL window of its own;
- * its frame, audio and pad hooks (weak symbols in the checked-out libultraship)
- * land in the functions below. A suspend point is the game library's
- * .data/.bss, gzip'd, with its pointers moved on load (the libraries load at
- * another address every run). */
+/* starshipmod.cpp - Star Fox 64 (Starship, HarbourMasters) as an NSO in-process module
+ * (embed/nsomod.h). Starship's own objects, built from its official source with NSO's
+ * small patches (patches/: the NSO_BUILD switch, and libultraship's frame, audio and pad
+ * hooks as weak symbols), are linked here (Makefile) in two libraries, libsf64game.so
+ * (every decompiled C object: the game's variables) and libstarshipmod.so (libultraship,
+ * the port glue and this file). libultraship runs a hidden SDL window of its own; its
+ * hooks land in the functions below. A suspend point is the game library's .data/.bss,
+ * gzip'd, with its pointers moved on load (the libraries load at another address every
+ * run); rewind keeps the same memory per frame (nsomod_snapshot). The Ports tab builds it
+ * on the user's machine (nso-build.sh, src/portsrc.h); `make install` does it in a dev tree. */
 #include <embed/nsomod.h>
 
 #include <SDL2/SDL.h>
@@ -14,6 +15,9 @@
 #include <elf.h>
 #include <link.h>
 #include <zlib.h>
+#include <fcntl.h>
+#include <malloc.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -23,6 +27,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -85,6 +90,8 @@ void GameRelease() {
     HostRestore();
 }
 
+NsomodFrame ModFrame(const NsomodInput* in);
+
 bool ModInit(const NsomodConfig* cfg) {
     if (!cfg || !cfg->data_path || !cfg->data_path[0]) return false;
     if (M.live) {   /* back from Game Selection (keep_loaded): the session is still there */
@@ -105,7 +112,14 @@ bool ModInit(const NsomodConfig* cfg) {
     M.hostCtx = glXGetCurrentContext();
     if (!M.hostDpy || !M.hostCtx || !M.hostDraw) return false;
     setenv("SHIP_HOME", cfg->data_path, 1);
-    setenv("SHIP_APP_DIR", cfg->data_path, 1);   /* starship.o2r beside sf64.o2r */
+    {   /* sf64.o2r and starship.o2r: the save folder first, else the module's own folder
+         * (ports/starship, where the Ports tab build puts them; patches/starship.patch) */
+        Dl_info di;
+        std::string app = cfg->data_path;
+        if (dladdr(reinterpret_cast<const void*>(&ModFrame), &di) && di.dli_fname && strchr(di.dli_fname, '/'))
+            app.assign(di.dli_fname, strrchr(di.dli_fname, '/'));
+        setenv("SHIP_APP_DIR", app.c_str(), 1);
+    }
     setenv("NSO_EMBED_MODE", "1", 1);
     setenv("SDL_AUDIODRIVER", "dummy", 1);   /* NSO plays the captured samples */
     GameEngine::Create();
@@ -253,6 +267,211 @@ void Relocate(uint8_t* p, size_t n, const uint64_t lo[2], const uint64_t size[2]
     }
 }
 
+/* ---- rewind history (nsomod_snapshot: NSO's rewind screen, src/rewind.h local mode) ----
+ * The same game library .data / .bss as a suspend point (~10 MB), but what NSO keeps per frame is
+ * a 16-byte ticket and the states stay here, as in embed/sm64: `shadow` is a copy of the state at
+ * the newest ticket; each ticket after the oldest keeps the bytes it changed, as they were before
+ * (64-byte pieces), so going back puts those bytes back one ticket at a time. The pages the game
+ * wrote since the last ticket come from the kernel's soft-dirty bits (/proc/self/pagemap, reset
+ * through /proc/self/clear_refs); where those cannot be read, every page is compared. Within one
+ * run the libraries and libultraship's resources do not move, so nothing is relocated. NSO asks
+ * between two frames, when libultraship's audio thread waits for the next one. */
+constexpr size_t kRwPage = 4096, kRwPiece = 64;
+constexpr int kRwKeep = 640;                  /* tickets kept: more than NSO's 600 frames */
+constexpr size_t kRwBudget = size_t(192) << 20;   /* bytes of history kept at most (the oldest go first) */
+
+struct RwTicket { uint64_t run, seq; };   /* run 0 = no state */
+struct RwPage { uintptr_t a, b; size_t off; };   /* a page's part of the state and where it sits in shadow */
+
+struct Rw {
+    bool on = false;
+    uintptr_t lo[4] = {}, hi[4] = {};
+    size_t base[4] = {};
+    unsigned n = 0;
+    size_t total = 0;
+    std::vector<RwPage> page;
+    std::vector<uint8_t> shadow, dirty, tmp;
+    std::vector<uint64_t> pme;
+    uint64_t run = 0, top = 0;
+    int nrec = 0;
+    std::vector<uint8_t> rec[kRwKeep];   /* by seq % kRwKeep: runs of { uint32 off, uint32 len, len old bytes } */
+} *RW = nullptr;
+uint64_t gRwRuns = 0;
+
+void RwStop() {
+    if (!RW) return;
+    delete RW;
+    RW = nullptr;
+    malloc_trim(0);   /* the history's pages back to the system */
+}
+
+void RwClearDirty() {
+    const int fd = open("/proc/self/clear_refs", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    if (write(fd, "4", 1) != 1) {}
+    close(fd);
+}
+
+/* RW->dirty[i]: page i may differ from shadow (all of them without soft-dirty bits). */
+void RwFindDirty() {
+    const int fd = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+    size_t i = 0;
+    for (unsigned r = 0; r < RW->n; r++) {
+        const uintptr_t p0 = RW->lo[r] / kRwPage, p1 = (RW->hi[r] + kRwPage - 1) / kRwPage;
+        const size_t n = p1 - p0;
+        const bool ok = fd >= 0 && pread(fd, RW->pme.data(), n * 8, off_t(p0 * 8)) == ssize_t(n * 8);
+        for (size_t k = 0; k < n; k++, i++) RW->dirty[i] = !ok || (RW->pme[k] >> 55 & 1);
+    }
+    if (fd >= 0) close(fd);
+}
+
+bool RwStart() {
+    Lib g;
+    RwStop();
+    if (!LibFind(&g, reinterpret_cast<const void*>(&Main_Initialize))) return false;
+    RW = new (std::nothrow) Rw;
+    if (!RW) return false;
+    size_t most = 0, npages = 0;
+    for (unsigned r = 0; r < g.nrw; r++) {
+        RW->lo[r] = g.rw[r][0];
+        RW->hi[r] = g.rw[r][0] + g.rw[r][1];
+        RW->base[r] = RW->total;
+        RW->total += g.rw[r][1];
+        const size_t n = (RW->hi[r] + kRwPage - 1) / kRwPage - RW->lo[r] / kRwPage;
+        npages += n;
+        most = std::max(most, n);
+    }
+    RW->n = g.nrw;
+    try {
+        RW->page.resize(npages);
+        RW->dirty.resize(npages);
+        RW->pme.resize(most);
+        RW->shadow.resize(RW->total);
+    } catch (...) { RwStop(); return false; }
+    size_t i = 0;
+    for (unsigned r = 0; r < RW->n; r++)
+        for (uintptr_t p = RW->lo[r] / kRwPage * kRwPage; p < RW->hi[r]; p += kRwPage, i++) {
+            RwPage& pg = RW->page[i];
+            pg.a = std::max(p, RW->lo[r]);
+            pg.b = std::min(p + kRwPage, RW->hi[r]);
+            pg.off = RW->base[r] + (pg.a - RW->lo[r]);
+        }
+    for (unsigned r = 0; r < RW->n; r++)
+        memcpy(RW->shadow.data() + RW->base[r], reinterpret_cast<const void*>(RW->lo[r]), RW->hi[r] - RW->lo[r]);
+    RwClearDirty();
+    RW->run = ++gRwRuns;
+    RW->top = 1;
+    RW->on = true;
+    return true;
+}
+
+void RwDropOldest() {
+    std::vector<uint8_t>& r = RW->rec[(RW->top - uint64_t(RW->nrec) + 1) % kRwKeep];
+    std::vector<uint8_t>().swap(r);
+    RW->nrec--;
+}
+
+/* The state now becomes ticket top + 1: what changed since top, its older bytes kept. */
+bool RwNext() {
+    RwFindDirty();
+    std::vector<uint8_t>& t = RW->tmp;
+    t.clear();
+    size_t runAt = 0, runEnd = 0;   /* the open run: its header in tmp, its end in shadow */
+    bool open_ = false;
+    try {
+        for (size_t i = 0; i < RW->page.size(); i++) {
+            if (!RW->dirty[i]) continue;
+            const RwPage& pg = RW->page[i];
+            uint8_t *mem = reinterpret_cast<uint8_t*>(pg.a), *sh = RW->shadow.data() + pg.off;
+            const size_t len = pg.b - pg.a;
+            if (!memcmp(mem, sh, len)) continue;
+            for (size_t c = 0; c < len; c += kRwPiece) {
+                const size_t n = std::min(kRwPiece, len - c);
+                if (!memcmp(mem + c, sh + c, n)) continue;
+                if (!open_ || runEnd != pg.off + c) {
+                    const uint32_t hd[2] = { uint32_t(pg.off + c), 0 };
+                    runAt = t.size();
+                    t.insert(t.end(), reinterpret_cast<const uint8_t*>(hd), reinterpret_cast<const uint8_t*>(hd) + 8);
+                    open_ = true;
+                }
+                t.insert(t.end(), sh + c, sh + c + n);
+                uint32_t l;
+                memcpy(&l, t.data() + runAt + 4, 4);
+                l += uint32_t(n);
+                memcpy(t.data() + runAt + 4, &l, 4);
+                runEnd = pg.off + c + n;
+                memcpy(sh + c, mem + c, n);
+            }
+        }
+    } catch (...) { RwStop(); return false; }   /* shadow is half updated: start over */
+    RwClearDirty();
+    if (RW->nrec == kRwKeep - 1) RwDropOldest();
+    size_t kept = t.size();
+    for (int k = 0; k < kRwKeep; k++) kept += RW->rec[k].size();
+    while (RW->nrec > 0 && kept > kRwBudget) {
+        kept -= RW->rec[(RW->top - uint64_t(RW->nrec) + 1) % kRwKeep].size();
+        RwDropOldest();
+    }
+    RW->top++;
+    std::vector<uint8_t>& slot = RW->rec[RW->top % kRwKeep];
+    try { slot.assign(t.begin(), t.end()); } catch (...) { RwStop(); return false; }
+    slot.shrink_to_fit();
+    RW->nrec++;
+    if (t.capacity() > (size_t(8) << 20)) std::vector<uint8_t>().swap(t);   /* a one-off big frame */
+    return true;
+}
+
+/* shadow bytes [off, off + len) into the game's memory */
+void RwPut(size_t off, size_t len) {
+    for (unsigned r = 0; r < RW->n && len; r++) {
+        const size_t rl = RW->hi[r] - RW->lo[r];
+        if (off < RW->base[r] || off >= RW->base[r] + rl) continue;
+        const size_t n = std::min(RW->base[r] + rl - off, len);
+        memcpy(reinterpret_cast<void*>(RW->lo[r] + (off - RW->base[r])), RW->shadow.data() + off, n);
+        off += n;
+        len -= n;
+    }
+}
+
+bool SnapSave(void* buf) {
+    RwTicket t{ 0, 0 };
+    const bool ok = M.live && (RW && RW->on ? RwNext() : RwStart());
+    if (ok) t = RwTicket{ RW->run, RW->top };
+    memcpy(buf, &t, sizeof t);
+    return ok;
+}
+
+bool SnapLoad(const void* buf) {
+    RwTicket t;
+    memcpy(&t, buf, sizeof t);
+    if (!M.live || !RW || !RW->on || t.run != RW->run || t.seq > RW->top || t.seq < RW->top - uint64_t(RW->nrec))
+        return false;
+    RwFindDirty();   /* back to shadow (the newest ticket) where the game wrote since */
+    for (size_t i = 0; i < RW->page.size(); i++)
+        if (RW->dirty[i])
+            memcpy(reinterpret_cast<void*>(RW->page[i].a), RW->shadow.data() + RW->page[i].off, RW->page[i].b - RW->page[i].a);
+    for (; RW->top > t.seq; RW->top--, RW->nrec--) {   /* then one ticket back at a time */
+        std::vector<uint8_t>& r = RW->rec[RW->top % kRwKeep];
+        const uint8_t *p = r.data(), *end = p + r.size();
+        while (p + 8 <= end) {
+            uint32_t off, len;
+            memcpy(&off, p, 4);
+            memcpy(&len, p + 4, 4);
+            memcpy(RW->shadow.data() + off, p + 8, len);
+            RwPut(off, len);
+            p += 8 + len;
+        }
+        std::vector<uint8_t>().swap(r);
+    }
+    RwClearDirty();
+    std::lock_guard<std::mutex> lock(M.audioMutex);   /* the newer position's sound */
+    M.audio.clear();
+    M.audioPos = 0.0;
+    return true;
+}
+
+const NsomodSnapshot kSnap = { sizeof(RwTicket), SnapSave, SnapLoad };
+
 /* Where the game's memory holds a pointer into a registered heap block. */
 struct Fix { uint64_t off; uint32_t reg; uint64_t delta; };
 
@@ -394,6 +613,7 @@ bool ModStateLoad(const char* path) {
         at += g.rw[i][1];
     }
     free(buf);
+    RwStop();   /* the history led elsewhere: the next ticket starts over */
     std::lock_guard<std::mutex> lock(M.audioMutex);   /* the old position's sound */
     M.audio.clear();
     M.audioPos = 0.0;
@@ -408,6 +628,7 @@ bool ModStateLoad(const char* path) {
 void ModShutdown() {
     if (!M.live) return;
     gNextGameState = 100;   /* GSTATE_BOOT (sf64thread.h) */
+    RwStop();
     std::lock_guard<std::mutex> lock(M.audioMutex);
     M.audio.clear();
     M.audioPos = 0.0;
@@ -420,6 +641,7 @@ const NsomodApi kApi = {
 }  // namespace
 
 extern "C" const NsomodApi* nsomod_get_api(void) { return &kApi; }
+extern "C" __attribute__((visibility("default"))) const NsomodSnapshot* nsomod_snapshot(void) { return &kSnap; }
 
 /* libultraship hooks (weak references in the checked-out tree) */
 extern "C" void NsoLusCaptureFrame(const uint8_t* rgba, int width, int height) {

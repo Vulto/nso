@@ -6,10 +6,11 @@
  * module for it (`file` in `dir`), a separate asset of each NSO release
  * ("nso-compat-<id>-linux-x86_64.tar.gz", `make port-assets`). The module runs the official
  * binary. The user's own ROM is found by its SHA-1 under roms/<System>/ and only read, never copied.
- * A "build" port (build = 1, SM64) has no official binary: getting it ready downloads the port's
- * official source at a pinned commit (gameUrl / gameSha256), checks the tools it needs, builds it
- * with NSO's own module sources (built into nso, sm64src.h) against the user's ROM, keeps only the
- * two libraries (file and gameBin, in dir) and deletes the source and the build.
+ * A "build" port (build = 1: SM64, Star Fox 64) has no official binary: getting it ready downloads
+ * the port's official source at a pinned commit (gameUrl / gameSha256), checks the tools it needs,
+ * builds it with NSO's own module sources and recipe (built into nso, portsrc.h) against the user's
+ * ROM, keeps only what the game needs (file and gameBin, plus e.g. Star Fox 64's asset archives, in
+ * dir) and deletes the source and the build.
  * Pure C (file reads only); unit-tested in portget_test.c. */
 #ifndef NSO_PORTGET_H
 #define NSO_PORTGET_H
@@ -28,7 +29,7 @@ typedef struct {
     const char *gameBin;   /* its program, relative to dir once unpacked */
     const char *romDir;    /* NSO-relative folder searched for the ROM */
     long romSize;          /* bytes */
-    const char *romSha1;   /* lowercase hex of the whole file */
+    const char *romSha1;   /* lowercase hex of the whole file; several dumps: comma-separated */
     int build;             /* 1: built here from gameUrl (the official source); gameBin = its 2nd file */
     const char *dataDir;   /* build ports: the game's own save folder (NSO-relative), the module's data */
 } PortAsset;
@@ -76,6 +77,16 @@ const PortAsset port_assets[] = {
       "a69ccba2db0f590a9a3349828f9e6461c16bb1e83797abaa558835292ba0d35d",
       "libsm64game.so",
       "roms/N64", 8388608, "9bef1128717f958171a4afac3ed78ee2bb4e86ce", 1, "saves/n64/sm64ex" },
+    /* Star Fox 64: Starship (HarbourMasters) at 3322643 with its submodules at their pins, built here
+     * with embed/starship (libstarshipmod.so, NSO's module, and libsf64game.so, the game) plus
+     * sf64.o2r made from the user's ROM and starship.o2r; the US cart, 1.0 or 1.1 (what Starship
+     * supports), .z64 */
+    { "repos/n64/starship-src", "starship", "ports/starship", "libstarshipmod.so",
+      "https://github.com/HarbourMasters/Starship/archive/3322643f0bbf80d2f8f7e1c0d2c4c578515f6c90.tar.gz",
+      "c6772a88fff722d4703b073cc07fdda82f7a3f1ce75730cf0a1bf09a0944c264",
+      "libsf64game.so",
+      "roms/N64", 12582912,
+      "d8b1088520f7c5f81433292a9258c1184afa1457,09f0d105f476b00efa5303a3ebc42e60a7753b7a", 1, "saves/n64/starship" },
 };
 const int port_asset_count = (int)(sizeof(port_assets) / sizeof(port_assets[0]));
 
@@ -167,7 +178,11 @@ bool PortGet_RomOk(const PortAsset *a, const char *path)
         char hex[41];
         PortGet_Sha1(buf, (size_t)a->romSize, sha);
         PortGet_Hex(sha, hex);
-        ok = strcmp(hex, a->romSha1) == 0;
+        ok = false;
+        for (const char *p = a->romSha1; p && *p && !ok; p += strcspn(p, ",")) {
+            if (*p == ',') p++;
+            ok = strncmp(p, hex, 40) == 0 && (p[40] == '\0' || p[40] == ',');
+        }
     }
     free(buf);
     return ok;

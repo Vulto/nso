@@ -73,11 +73,11 @@ GameEntry n64_games[] = {
     {
         .title = "Star Fox 64",
         .boxartPath = "assets/images/systems/n64/starfox.png",
-        .dir = "embed/starship",   /* Starship inside NSO's window: `make embed` */
-        .binary = "build/libstarshipmod.so",
+        .dir = "ports/starship",   /* Starship inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/starship install` */
+        .binary = "libstarshipmod.so",
         .stateDir = "saves/n64/starship",
         .orient = SLOT_ORIENT_INHERIT,
-        .embedRomKey = "n64.starship_dir",   /* config, saves, sf64.o2r and starship.o2r */
+        .embedRomKey = "n64.starship_dir",   /* config and saves (sf64.o2r / starship.o2r here win over ports/starship's) */
     },
     {
         .title = "1080 Snowboarding (Japan, USA) (En,Ja)",

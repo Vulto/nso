@@ -1,0 +1,69 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2b872a4..926cd52 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -377,6 +377,12 @@ if(USE_NETWORKING)
+     target_compile_definitions(${PROJECT_NAME} PRIVATE USE_NETWORKING)
+ endif()
+ 
++# NSO hosts the game: its own menu replaces the F11 ImGui menu bar.
++option(NSO_BUILD "Build for the NSO launcher (no ImGui menu bar)" ON)
++if(NSO_BUILD)
++    target_compile_definitions(${PROJECT_NAME} PRIVATE NSO_BUILD)
++endif()
++
+ option(USE_STANDALONE "Build as a standalone executable" OFF)
+ option(BUILD_STORMLIB "Build with StormLib support" OFF)
+ 
+diff --git a/src/port/Engine.cpp b/src/port/Engine.cpp
+index bc0ccb1..faee4f9 100644
+--- a/src/port/Engine.cpp
++++ b/src/port/Engine.cpp
+@@ -72,7 +72,12 @@ GameEngine::GameEngine() {
+ #endif
+ 
+     std::vector<std::string> archiveFiles;
++#ifdef NSO_BUILD
++    // NSO builds sf64.o2r from the user's ROM beside the module (SHIP_APP_DIR); a copy in the save folder wins
++    const std::string main_path = Ship::Context::LocateFileAcrossAppDirs("sf64.o2r");
++#else
+     const std::string main_path = Ship::Context::GetPathRelativeToAppDirectory("sf64.o2r");
++#endif
+     const std::string assets_path = Ship::Context::LocateFileAcrossAppDirs("starship.o2r");
+ 
+ #ifdef _WIN32
+@@ -82,6 +87,9 @@ GameEngine::GameEngine() {
+     if (std::filesystem::exists(main_path)) {
+         archiveFiles.push_back(main_path);
+     } else {
++#ifdef NSO_BUILD
++        exit(1); // no dialog inside NSO: the Ports tab makes sf64.o2r
++#endif
+         if (ShowYesNoBox("Starship - Asset Extraction", "Please provide a Starfox 64 ROM.\n\nSupported Versions:\nUS 1.0\nUS 1.1\n\nAssets will be extracted into an O2R file.") == IDYES) {
+             if(!GenAssetFile()){
+                 ShowMessage("Error", "An error occured, no O2R file was generated.\n\nExiting...");
+@@ -169,6 +177,9 @@ GameEngine::GameEngine() {
+ 
+     auto audioChannelsSetting = Ship::Context::GetInstance()->GetConfig()->GetCurrentAudioChannelsSetting();
+     this->context->Init(archiveFiles, {}, 3, { 32000, 1024, 1680, audioChannelsSetting }, window, controlDeck);
++#ifdef NSO_BUILD
++    this->context->GetConfig()->SetInt("Shortcuts.Fullscreen", -1); // the NSO window owns fullscreen
++#endif
+ 
+ #ifndef __SWITCH__
+     Ship::Context::GetInstance()->GetLogger()->set_level(
+diff --git a/src/port/ui/ImguiUI.cpp b/src/port/ui/ImguiUI.cpp
+index 5874ac2..a256827 100644
+--- a/src/port/ui/ImguiUI.cpp
++++ b/src/port/ui/ImguiUI.cpp
+@@ -42,8 +42,10 @@ void SetupGuiElements() {
+     style.ItemSpacing = ImVec2(8.0f, 6.0f);
+     style.Colors[ImGuiCol_MenuBarBg] = UIWidgets::Colors::DarkGray;
+ 
++#ifndef NSO_BUILD
+     mGameMenuBar = std::make_shared<GameMenuBar>("gOpenMenuBar", CVarGetInteger("gOpenMenuBar", 0));
+     gui->SetMenuBar(mGameMenuBar);
++#endif
+ 
+     if (gui->GetMenuBar() && !gui->GetMenuBar()->IsVisible()) {
+ #if defined(__SWITCH__) || defined(__WIIU__)

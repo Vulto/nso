@@ -42,7 +42,7 @@
 #include "repos.h"
 #define PORTGET_IMPLEMENTATION
 #include "portget.h"
-#include "sm64src.h"
+#include "portsrc.h"
 #define COVERS_IMPLEMENTATION
 #include "covers.h"
 #define COVERREVEAL_IMPLEMENTATION
@@ -6641,12 +6641,14 @@ static const char *PortGet_Script =
     "  mv -f \"$f\" \"$dest/$file\"\n"
     "fi\n";
 
-/* A "build" port (SM64): the tools it needs first (missing ones -> missing.txt, exit 21), then the
- * official source at its pin (sha256 checked) built with NSO's module sources (stage, written from
- * sm64src.h) against the user's ROM (a symlink, only read). Only the two libraries stay in dest;
- * the source, the build and the stage are deleted. Output -> dest/build.log, kept on failure. */
+/* A "build" port (SM64, Star Fox 64): its recipe (embed/<id>/nso-build.sh in stage, written from
+ * portsrc.h) names the tools it needs first (missing ones -> missing.txt, exit 21); then the official
+ * source at its pin (sha256 checked) is built with NSO's module sources against the user's ROM (a
+ * symlink, only read). Only the recipe's $outs stay in dest (the module last, so a half install is
+ * never "ready"); the source, the build and the stage are deleted. Output -> dest/build.log, kept on
+ * failure. */
 static const char *PortGet_BuildScript =
-    "dest=$1; gurl=$2; gsha=$3; rom=$4; stage=$5; file=$6; gbin=$7\n"
+    "dest=$1; gurl=$2; gsha=$3; rom=$4; stage=$5; recipe=$6\n"
     "log=\"$dest/build.log\"; miss=\"$dest/missing.txt\"\n"
     "mkdir -p \"$dest\" || exit 1\n"
     "rm -f \"$miss\"\n"
@@ -6655,45 +6657,39 @@ static const char *PortGet_BuildScript =
     "tmp=$(mktemp -d \"$at/.nso-build.XXXXXX\") || exit 1\n"
     "trap 'rm -rf \"$tmp\" \"$stage\"' EXIT\n"
     "need=''\n"
-    "for c in cc c++ make python3 hexdump curl tar sha256sum sdl2-config; do\n"
-    "  command -v \"$c\" >/dev/null 2>&1 || need=\"$need $c\"\n"
-    "done\n"
-    "if command -v cc >/dev/null 2>&1; then\n"
-    "  sdlc=''; sdll=''\n"
-    "  if command -v sdl2-config >/dev/null 2>&1; then sdlc=$(sdl2-config --cflags); sdll=$(sdl2-config --libs); fi\n"
-    "  chk() {\n"
-    "    printf '#include <%s>\\nint main(void) { return 0; }\\n' \"$1\" >\"$tmp/t.c\"\n"
-    "    cc $2 -o \"$tmp/t\" \"$tmp/t.c\" $3 >/dev/null 2>&1 || need=\"$need $4\"\n"
-    "  }\n"
-    "  if [ -n \"$sdll\" ]; then chk SDL.h \"$sdlc\" \"$sdll\" SDL2-dev; fi\n"
-    "  chk GL/gl.h '' -lGL OpenGL-dev\n"
-    "  chk GL/glx.h '' -lGL GLX-dev\n"
-    "  chk X11/Xlib.h '' -lX11 X11-dev\n"
-    "  chk zlib.h '' -lz zlib-dev\n"
-    "fi\n"
+    "have() { command -v \"$1\" >/dev/null 2>&1 || need=\"$need $1\"; }\n"
+    "chk() {\n"
+    "  printf '#include <%s>\\nint main(void) { return 0; }\\n' \"$1\" >\"$tmp/t.c\"\n"
+    "  cc $2 -o \"$tmp/t\" \"$tmp/t.c\" $3 >/dev/null 2>&1 || need=\"$need $4\"\n"
+    "}\n"
+    "fetch() {\n"
+    "  echo \"source: $1\"\n"
+    "  curl -fsSL --max-time 900 --retry 2 -A nso -o \"$tmp/a.tar.gz\" \"$1\"\n"
+    "  echo \"$2  $tmp/a.tar.gz\" | sha256sum -c\n"
+    "  mkdir -p \"$3\"\n"
+    "  tar --no-same-owner -xzf \"$tmp/a.tar.gz\" -C \"$3\" --strip-components=1\n"
+    "  rm -f \"$tmp/a.tar.gz\"\n"
+    "}\n"
+    "for c in curl tar sha256sum; do have \"$c\"; done\n"
+    ". \"$stage/$recipe\" || exit 1\n"
+    "nso_need\n"
     "if [ -n \"$need\" ]; then\n"
     "  echo \"missing:$need\"\n"
     "  echo \"${need# }\" >\"$miss\"\n"
     "  exit 21\n"
     "fi\n"
     "set -e\n"
-    "echo \"source: $gurl\"\n"
-    "curl -fsSL --max-time 900 --retry 2 -A nso -o \"$tmp/src.tar.gz\" \"$gurl\"\n"
-    "echo \"$gsha  $tmp/src.tar.gz\" | sha256sum -c\n"
-    "mkdir \"$tmp/src\"\n"
-    "tar --no-same-owner -xzf \"$tmp/src.tar.gz\" -C \"$tmp/src\" --strip-components=1\n"
-    "rm -f \"$tmp/src.tar.gz\"\n"
-    "ln -s \"$rom\" \"$tmp/baserom.z64\"\n"
-    "mkdir \"$tmp/nso\"\n"
-    "cp -R \"$stage/.\" \"$tmp/nso/\"\n"
+    "fetch \"$gurl\" \"$gsha\" \"$tmp/src\"\n"
+    "mkdir \"$tmp/nso\" \"$tmp/out\"\n"
+    "/bin/cp -R \"$stage/.\" \"$tmp/nso/\"\n"
     "jobs=${NSO_BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}\n"
-    "nice -n 10 make -C \"$tmp/nso/embed/sm64\" -j\"$jobs\" SM64=\"$tmp/src\" SM64_ROM=\"$tmp/baserom.z64\"\n"
-    "for f in \"$gbin\" \"$file\"; do\n"
-    "  [ \"$(head -c 4 \"$tmp/nso/embed/sm64/build/$f\" | tail -c 3)\" = ELF ]\n"
-    "  cp -f \"$tmp/nso/embed/sm64/build/$f\" \"$tmp/$f.new\"\n"
+    "nso_build\n"
+    "for f in $outs; do\n"
+    "  [ -s \"$tmp/out/$f\" ]\n"
+    "  case $f in *.so) [ \"$(head -c 4 \"$tmp/out/$f\" | tail -c 3)\" = ELF ] ;; esac\n"
+    "  /bin/cp -f \"$tmp/out/$f\" \"$dest/.$f.new\"\n"
     "done\n"
-    "mv -f \"$tmp/$gbin.new\" \"$dest/$gbin\"\n"
-    "mv -f \"$tmp/$file.new\" \"$dest/$file\"\n"
+    "for f in $outs; do mv -f \"$dest/.$f.new\" \"$dest/$f\"; done\n"
     "rm -f \"$log\"\n";
 
 static int PortGet_Index(const PortAsset *a) { return a ? (int)(a - port_assets) : -1; }
@@ -6715,22 +6711,22 @@ static PgState PortGet_State(const PortAsset *a)
 
 static bool PortGet_RomSeen(const PortAsset *a, char *dst, size_t n);
 
-/* Writes NSO's SM64 module sources (sm64src.h) under stage for the build script. */
-static bool PortGet_WriteStage(const char *stage)
+/* Writes NSO's module sources of a build port (portsrc.h) under stage for the build script. */
+static bool PortGet_WriteStage(const PortSrc *src, const char *stage)
 {
-    for (int k = 0; k < sm64src_count; k++) {
+    for (int k = 0; src && k < src->count; k++) {
         char path[2400], dir[2400];
-        snprintf(path, sizeof(path), "%s/%s", stage, sm64src_files[k].path);
+        snprintf(path, sizeof(path), "%s/%s", stage, src->files[k].path);
         snprintf(dir, sizeof(dir), "%s", path);
         char *slash = strrchr(dir, '/');
         if (slash) { *slash = '\0'; EnsureDirectoryTree(dir); }
         FILE *f = fopen(path, "wb");
         if (!f) return false;
-        bool ok = fwrite(sm64src_files[k].data, 1, sm64src_files[k].size, f) == sm64src_files[k].size;
+        bool ok = fwrite(src->files[k].data, 1, src->files[k].size, f) == src->files[k].size;
         if (fclose(f) != 0) ok = false;
         if (!ok) return false;
     }
-    return true;
+    return src != NULL;
 }
 
 static void PortGet_Start(const PortAsset *a)
@@ -6743,15 +6739,16 @@ static void PortGet_Start(const PortAsset *a)
     if (i < 0 || i >= PG_MAX || pgState[i] == PG_BUSY || PortGet_Ready(a)) return;
     if (a->build) {
         char rom[2048], stage[2200];
-        char *bargv[12];
-        if (!PortGet_RomSeen(a, rom, sizeof(rom))) return;
+        char *bargv[11];
+        const PortSrc *src = PortSrc_For(a->id);
+        if (!src || !PortGet_RomSeen(a, rom, sizeof(rom))) return;
         snprintf(dest, sizeof(dest), "%s", GetDataPath(a->dir));
         snprintf(stage, sizeof(stage), "%s/.nso-compat", dest);
         EnsureDirectoryTree(dest);
-        if (!PortGet_WriteStage(stage)) { pgState[i] = PG_FAIL; return; }
+        if (!PortGet_WriteStage(src, stage)) { pgState[i] = PG_FAIL; return; }
         bargv[0] = "sh"; bargv[1] = "-c"; bargv[2] = (char *)PortGet_BuildScript; bargv[3] = "nso-port-build";
         bargv[4] = dest; bargv[5] = (char *)a->gameUrl; bargv[6] = (char *)a->gameSha256; bargv[7] = rom;
-        bargv[8] = stage; bargv[9] = (char *)a->file; bargv[10] = (char *)a->gameBin; bargv[11] = NULL;
+        bargv[8] = stage; bargv[9] = (char *)src->recipe; bargv[10] = NULL;
         pgProc[i] = NsoSpawnArgv(NULL, bargv);
         pgState[i] = NsoProcOk(pgProc[i]) ? PG_BUSY : PG_FAIL;
         return;
