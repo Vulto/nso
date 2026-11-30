@@ -177,15 +177,45 @@ typedef struct {
     uint8_t screen_on;
 } NsoSmbState;
 
+static bool nso_snap_save(void *buf) {
+    NsoSmbState *s = buf;
+    if (!M.live || !s || M.state->which_game != GAME_SMB1) return false;
+    memcpy(s->magic, NSO_STATE_MAGIC, sizeof s->magic);
+    memcpy(s->ram, SMB_ram(M.state), SMB_RAM_SAVE);
+    memcpy(s->ppuram, SMB_ppuram(M.state), SMB_PPU_SAVE);
+    s->scroll_x = M.state->ppu.scroll_x;
+    s->scroll_y = M.state->ppu.scroll_y;
+    s->screen_on = M.state->ppu.screen_on;
+    return true;
+}
+
+static bool nso_snap_restore(const NsoSmbState *s, bool resetAudio) {
+    if (!M.live || !s || M.state->which_game != GAME_SMB1
+        || memcmp(s->magic, NSO_STATE_MAGIC, sizeof s->magic) != 0) return false;
+    memcpy(SMB_ram(M.state), s->ram, SMB_RAM_SAVE);
+    memcpy(SMB_ppuram(M.state), s->ppuram, SMB_PPU_SAVE);
+    M.state->ppu.scroll_x = s->scroll_x;
+    M.state->ppu.scroll_y = s->scroll_y;
+    M.state->ppu.screen_on = s->screen_on != 0;
+    M.state->reset_occurred = true;   /* loaded before the first tick: no smb1_Reset over it */
+    SMB_ram_finishwrite(M.state);
+    /* the next frame is cleared to the backdrop before the core pushes the palette */
+    SMBraster_update_palette(M.raster, SMB_ppuram(M.state) + 0x3F00);
+    if (resetAudio && M.audio) smbmod_audio_reset(M.audio);
+    return true;
+}
+
+/* NSO's rewind: one snapshot per frame (the sound keeps playing). */
+static bool nso_snap_load(const void *buf) { return nso_snap_restore(buf, false); }
+
+static const NsomodSnapshot NSO_SNAP = { sizeof(NsoSmbState), nso_snap_save, nso_snap_load };
+
+__attribute__((visibility("default")))
+const NsomodSnapshot *nsomod_snapshot(void) { return &NSO_SNAP; }
+
 static bool nso_state_save(const char *path) {
-    if (!M.live || !path || M.state->which_game != GAME_SMB1) return false;
     static NsoSmbState s;
-    memcpy(s.magic, NSO_STATE_MAGIC, sizeof s.magic);
-    memcpy(s.ram, SMB_ram(M.state), SMB_RAM_SAVE);
-    memcpy(s.ppuram, SMB_ppuram(M.state), SMB_PPU_SAVE);
-    s.scroll_x = M.state->ppu.scroll_x;
-    s.scroll_y = M.state->ppu.scroll_y;
-    s.screen_on = M.state->ppu.screen_on;
+    if (!path || !nso_snap_save(&s)) return false;
     FILE *f = fopen(path, "wb");
     if (!f) return false;
     bool ok = fwrite(&s, sizeof s, 1, f) == 1;
@@ -199,18 +229,7 @@ static bool nso_state_load(const char *path) {
     if (!f) return false;
     bool ok = fread(&s, sizeof s, 1, f) == 1 && fgetc(f) == EOF;
     fclose(f);
-    if (!ok || memcmp(s.magic, NSO_STATE_MAGIC, sizeof s.magic) != 0) return false;
-    memcpy(SMB_ram(M.state), s.ram, SMB_RAM_SAVE);
-    memcpy(SMB_ppuram(M.state), s.ppuram, SMB_PPU_SAVE);
-    M.state->ppu.scroll_x = s.scroll_x;
-    M.state->ppu.scroll_y = s.scroll_y;
-    M.state->ppu.screen_on = s.screen_on != 0;
-    M.state->reset_occurred = true;   /* loaded before the first tick: no smb1_Reset over it */
-    SMB_ram_finishwrite(M.state);
-    /* the next frame is cleared to the backdrop before the core pushes the palette */
-    SMBraster_update_palette(M.raster, SMB_ppuram(M.state) + 0x3F00);
-    if (M.audio) smbmod_audio_reset(M.audio);
-    return true;
+    return ok && nso_snap_restore(&s, true);
 }
 
 static const NsomodApi NSO_API = {

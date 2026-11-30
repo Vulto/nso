@@ -256,9 +256,17 @@ static bool Status_XPressed(void) {
 }
 
 /* X Download all is only on the Scraper tab; other tabs keep the base legend. */
+/* The focused port NSO can get ready itself (portget.h), when A would do that now. */
+static const PortAsset *Status_PortGettable(void) {
+    if (statusTab != STATUS_TAB_PORTS || statusPortN <= 0) return NULL;
+    const PortAsset *pa = PortGet_ForRepoDir(nso_repos[statusPorts[statusPortRow]].dir);
+    return (pa && !PortGet_Ready(pa) && PortGet_State(pa) != PG_BUSY) ? pa : NULL;
+}
+
 static const char *Status_LegendText(void) {
     if (statusTab == STATUS_TAB_EMU) return T(S_STATUS_LEGEND_SCRAPER);
-    if (statusTab == STATUS_TAB_PORTS) return T(S_STATUS_LEGEND_PORTS);   /* list only: no A yet */
+    if (statusTab == STATUS_TAB_PORTS)   /* A only on a port NSO can get ready now */
+        return T(Status_PortGettable() ? S_STATUS_LEGEND_PORTS_GET : S_STATUS_LEGEND_PORTS);
     return T(S_STATUS_LEGEND);
 }
 
@@ -320,7 +328,8 @@ static void Status_HandleInput(bool gpUp, bool gpDown, bool gpBack,
         }
         return;
     }
-    if (statusTab == STATUS_TAB_PORTS) {   /* list only: up / down */
+    if (statusTab == STATUS_TAB_PORTS) {   /* up / down; A gets a port ready (portget.h) */
+        if (ok && Status_PortGettable()) { PortGet_Start(Status_PortGettable()); Sfx_Play(SFX_CLICK); }
         if (statusPortN > 0) {
             if (up && statusPortRow > 0) { statusPortRow--; Sfx_Play(SFX_PLUCK); }
             if (down && statusPortRow < statusPortN - 1) { statusPortRow++; Sfx_Play(SFX_PLUCK); }
@@ -676,7 +685,17 @@ static void Status_DrawPorts(Font font, Rectangle card, float lw, float a,
     /* left: state line, preview, title */
     {
         char status[192] = "";
-        if (repo >= 0 && repo < REPO_MAX) Msg_Format(&repoMsg[repo], status, sizeof(status));
+        const PortAsset *pa = PortGet_ForRepoDir(nso_repos[repo].dir);
+        if (pa) {   /* NSO gets it ready itself */
+            char romAt[1024];
+            PgState st = PortGet_State(pa);
+            if (st == PG_BUSY) snprintf(status, sizeof(status), "%s", T(S_PORT_GETTING));
+            else if (!PortGet_Ready(pa))
+                snprintf(status, sizeof(status), "%s", T(st == PG_FAIL ? S_PORT_FAILED : S_PORT_NOT_READY));
+            else if (!PortGet_Rom(pa, NULL, romAt, sizeof(romAt)))
+                snprintf(status, sizeof(status), T(S_PORT_NEEDS_ROM), pa->romDir);
+            else snprintf(status, sizeof(status), "%s", T(S_PORT_READY));
+        } else if (repo >= 0 && repo < REPO_MAX) Msg_Format(&repoMsg[repo], status, sizeof(status));
         if (status[0]) {
             Details_Text(font, status, (Vector2){ lx, artTop + sh * 0.012f }, sh * 0.024f, lcw, Fade(meta, a));
             artTop += sh * 0.052f;

@@ -7,7 +7,7 @@ HDRS := src/nso.h src/launch.h src/scrape.h src/systems/nes.h src/systems/snes.h
 HDRS += src/gamesel.h src/gamesel_ui.h src/hide.h src/fav.h src/covers.h src/sneslist.h src/syslist.h
 HDRS += src/status.h src/statuspanel.h src/enteranim.h src/rewindanim.h src/rewind.h src/crtgeom.h src/crtparams.h src/n64pad.h
 HDRS += src/update.h src/padmap.h src/padui.h src/jspad.h src/version.h src/version_ui.h src/sysstatus.h
-HDRS += src/romid.h src/catpick.h
+HDRS += src/romid.h src/catpick.h src/portget.h
 
 ifeq ($(OS),Windows_NT)
 WINCC := $(CC)
@@ -19,7 +19,7 @@ ifeq ($(origin CC),command line)
 WINCC := $(CC)
 endif
 
-.PHONY: all linux windows embed check test clean release
+.PHONY: all linux windows embed check test clean release port-assets
 
 all: linux
 
@@ -60,6 +60,31 @@ dist/$(RELEASE_NAME).tar.gz: dist/nso nso-norumble.so README.md CHANGELOG.md
 	cp -f dist/nso nso-norumble.so build-release/mednafen README.md CHANGELOG.md dist/$(RELEASE_NAME)/
 	chmod +x dist/$(RELEASE_NAME)/nso dist/$(RELEASE_NAME)/mednafen
 	tar -C dist -czf $@ $(RELEASE_NAME)
+	@echo "Wrote $@"
+
+# PC ports NSO gets ready by itself (src/portget.h): one download per port, attached to the NSO release
+# (vVERSION) next to the NSO tarball, never inside it. Each holds NSO's build of the port's module, the
+# port's licences and where its source is (GPL-3.0: the source of what is shipped must stay published).
+# Needs the port checkouts at their pinned commits (embed/<id>/Makefile).
+PORT_ASSETS := dist/ports/nso-port-smb-linux-x86_64.tar.gz
+port-assets: $(PORT_ASSETS)
+
+dist/ports/nso-port-smb-linux-x86_64.tar.gz: embed/smb/Makefile embed/smb/smbmod.c embed/smb/smbmod.h \
+		embed/smb/smbmod_audio.cpp embed/smb/smbmod_audio.h embed/nsomod.h
+	$(MAKE) -C embed/smb clean
+	$(MAKE) -C embed/smb PORT_STATIC=1
+	rm -rf dist/ports/smb && mkdir -p dist/ports/smb
+	cp embed/smb/build/libsmbmod.so dist/ports/smb/
+	cp repos/nes/smbvanilla/LICENSE.md dist/ports/smb/LICENSE-SMB-Vanilla.md
+	cp repos/nes/smbvanilla/Nes_Snd_Emu/LICENSE dist/ports/smb/LICENSE-Nes_Snd_Emu
+	{ echo "SMB Vanilla (Super Mario Bros, SMB1) for NSO $(VERSION), linux-x86_64."; \
+	  echo "Port: https://codeberg.org/dannysp/SMB-Vanilla commit $$(git -C repos/nes/smbvanilla rev-parse HEAD) (GPL-3.0)"; \
+	  echo "  with Nes_Snd_Emu (LGPL-2.1), unmodified."; \
+	  echo "NSO adapter: https://github.com/Vulto/nso tree $$(git rev-parse HEAD) embed/smb (embed/nsomod.h)."; \
+	  echo "Built: make port-assets. No ROM, level data or graphics included: the game reads the user's own ROM."; \
+	} > dist/ports/smb/SOURCE.txt
+	tar -C dist/ports -czf $@ smb
+	sha256sum $@ > $@.sha256
 	@echo "Wrote $@"
 
 # Preloaded into external games when Rumble is off (src/norumble.c).
@@ -113,6 +138,8 @@ check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 	./savestate_test
 	$(CC) $(CFLAGS) -o repos_test src/repos_test.c
 	./repos_test
+	$(CC) $(CFLAGS) -o portget_test src/portget_test.c
+	./portget_test
 	$(CC) $(CFLAGS) -o lang_test src/lang_test.c
 	./lang_test
 	$(CC) $(CFLAGS) -o launch_test src/launch_test.c -lm
@@ -165,7 +192,7 @@ check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 	./version_scan_test
 
 check: src/gamesel_test.c src/gamesel.h tools/game_install.sh src/sneslist_test.c src/sneslist.h src/syslist.h assets/data/snes-titles.txt assets/data/gamecube-titles.txt assets/data/megadrive-titles.txt src/hide_test.c src/hide.h src/fav_test.c src/fav.h src/covers_test.c src/covers.h src/coverreveal_test.c src/coverreveal.h
-check: src/romid_test.c src/romid.h src/catpick.h
+check: src/romid_test.c src/romid.h src/catpick.h src/portget_test.c src/portget.h
 check: src/crtparams_test.c src/crtparams.h src/status_test.c src/status.h src/sysstatus_test.c src/sysstatus.h src/enteranim_test.c src/enteranim.h src/rewindanim_test.c src/rewindanim.h src/hideanim_test.c src/hideanim.h
 
 # Tests, then build and open NSO on DISPLAY=:1 (a copy already open there is closed first).
@@ -176,7 +203,7 @@ test: check nso nso-norumble.so
 	DISPLAY=:1 setsid nohup ./nso >/dev/null 2>&1 </dev/null &
 
 clean:
-	rm -f nso nso.exe nso-norumble.so scrape_test romid_test update_test savestate_test repos_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test coverreveal_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test version_test version_scan_test sysstatus_test
+	rm -f nso nso.exe nso-norumble.so scrape_test romid_test update_test savestate_test repos_test portget_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test coverreveal_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test version_test version_scan_test sysstatus_test
 	rm -rf build-release dist/nso
 
 .PHONY: embed soh-nso windows test clean release

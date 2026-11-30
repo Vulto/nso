@@ -21,11 +21,24 @@ objects and the `.so` go to `embed/smb/build/` (gitignored).
 
 ## ROM
 
-Never copied or committed. `config/nso.cfg` names it:
+Never copied or committed. NSO finds it under `roms/NES/` by its SHA-1
+(ea343f4e445a9050d4b4fbac2c77d0693b1d0922, 40976 bytes; `src/portget.h`), and
+only reads it. Otherwise `config/nso.cfg` may name it, if it is that file:
 
     nes.smb_rom=repos/nes/smb/Super Mario Bros (U).nes
 
-(NSO-relative or absolute; SHA-1 ea343f4e445a9050d4b4fbac2c77d0693b1d0922.)
+## Release asset
+
+`make port-assets` (NSO root) builds `dist/ports/nso-port-smb-linux-x86_64.tar.gz`
+(the module with the C++ runtime linked in, the port's licences, SOURCE.txt), to
+attach to the NSO release vX.Y.Z; NSO fetches it from
+`https://github.com/Vulto/nso/releases/download/vX.Y.Z/` when the user gets the
+port ready (PC Ports tab, or "Play as: PC port").
+
+## Rewind
+
+`nsomod_snapshot` (embed/nsomod.h) gives NSO the suspend-point state in memory;
+NSO keeps one per frame for the rewind / fast-forward screen (src/rewind.h local mode).
 
 ## Upstream updates
 

@@ -69,6 +69,16 @@ const NsomodApi *nsomod_get_api(void);
 #define NSOMOD_RUMBLE_ENTRY "nsomod_rumble"
 typedef float (*nsomod_rumble_fn)(void);
 
+/* Optional export: the game's state in memory, for NSO's rewind (src/rewind.h local mode). save()
+ * writes `size` bytes; load() restores them before the next frame(). */
+typedef struct NsomodSnapshot {
+    size_t size;
+    bool (*save)(void *buf);
+    bool (*load)(const void *buf);
+} NsomodSnapshot;
+#define NSOMOD_SNAPSHOT_ENTRY "nsomod_snapshot"
+typedef const NsomodSnapshot *(*nsomod_snapshot_fn)(void);
+
 #ifdef __cplusplus
 }
 #endif

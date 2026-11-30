@@ -162,6 +162,10 @@ void Embed_ShowExternalWindow(unsigned long window);
  * EMBED_EXTERNAL_QUIT now means "To Game Selection": keep the child paused; main parks it. */
 int Embed_ExternalResult(void);
 bool Embed_IsActive(void);
+/* The in-process game keeps a rewind history (its module exports nsomod_snapshot). */
+bool Embed_CanRewind(void);
+/* Opens the Suspend Menu (ZL+ZR tap, rewind.h). */
+void Embed_OpenMenu(void);
 bool Embed_NeedsFastExit(void);
 bool Embed_IsParked(void);
 bool Embed_IsExternal(void);
@@ -201,6 +205,10 @@ void Embed_FocusWindow(unsigned long window);
 #include "n64pad.h"
 
 bool Rewind_LiveFrame(Texture2D *tex, Rectangle *src);   /* rewind.h */
+void Rewind_LocalCtl(bool *paused, bool *rewind, bool *ff);
+unsigned Rewind_LocalHistory(void);
+void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound);
+void Rewind_LocalClear(void);
 
 /* Screen dimmed by dim, then tex (id 0: a black panel) at p of the way from card to game. */
 void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim, bool crt, bool scan)
@@ -243,6 +251,8 @@ bool Embed_CrtOpen(void) { return false; }
 void Embed_Stop(void) {}
 void Embed_Unload(void) {}
 bool Embed_IsActive(void) { return false; }
+bool Embed_CanRewind(void) { return false; }
+void Embed_OpenMenu(void) {}
 bool Embed_NeedsFastExit(void) { return false; }
 bool Embed_IsParked(void) { return false; }
 bool Embed_IsExternal(void) { return false; }
@@ -300,6 +310,9 @@ static struct {
     bool moduleInitialized;
     const NsomodApi *api;
     nsomod_rumble_fn rumble;               /* optional (nsomod.h) */
+    const NsomodSnapshot *snap;            /* optional: the rewind history below (rewind.h local mode) */
+    uint8_t *ring;                         /* EMBED_RW_FRAMES snapshots, by frame number */
+    uint32_t rwFrame;                      /* the frame on display, as rewind.h counts it */
     NsomodConfig cfg;
     char data[2048], module[2048];
     int fbw, fbh, channels;   /* the module's, kept even if a reload fails */
@@ -344,6 +357,38 @@ static char embedRetainedPath[2048];
 static bool Embed_BeginLoad(const char *path);
 static void Embed_SetMenu(bool open);
 
+/* Rewind history (rewind.h local mode): the snapshot taken before each frame, 600 frames as Mednafen's
+ * -srwframes 600; only for a module exporting nsomod_snapshot. */
+#define EMBED_RW_FRAMES 600
+#define EMBED_FF_SPEED 4   /* Mednafen's default fast-forward speed */
+static void Embed_SnapBind(void)
+{
+    nsomod_snapshot_fn get = embed.so ? (nsomod_snapshot_fn)dlsym(embed.so, NSOMOD_SNAPSHOT_ENTRY) : NULL;
+    const NsomodSnapshot *sn = get ? get() : NULL;
+    if (sn && (!sn->save || !sn->load || sn->size == 0 || sn->size > (1u << 20))) sn = NULL;
+    if (sn && (!embed.snap || embed.snap->size != sn->size)) {
+        free(embed.ring);
+        embed.ring = malloc(sn->size * EMBED_RW_FRAMES);
+        if (!embed.ring) sn = NULL;
+    }
+    if (!sn) { free(embed.ring); embed.ring = NULL; }
+    embed.snap = sn;
+}
+
+bool Embed_CanRewind(void) { return embed.active && !embed.external && embed.snap && embed.ring; }
+
+void Embed_OpenMenu(void)
+{
+    if (embed.active && !embed.menuOpen && !embed.loadThreadStarted) Embed_SetMenu(true);
+}
+
+/* The game's sound made while rewinding or fast-forwarding is dropped. */
+static void Embed_DropAudio(void)
+{
+    int16_t tmp[2 * EMBED_AUDIO_CHUNK];
+    while (embed.api->audio_pull(tmp, EMBED_AUDIO_CHUNK) > 0) {}
+}
+
 static void Embed_DiscardRetainedModule(void)
 {
     if (!embedRetainedSo) return;
@@ -378,12 +423,14 @@ bool Embed_Start(const char *modulePath, const char *dataPath, const char *state
     nsomod_get_api_fn get = (nsomod_get_api_fn)dlsym(embed.so, NSOMOD_ENTRY);
     embed.api = get ? get() : NULL;
     embed.rumble = (nsomod_rumble_fn)dlsym(embed.so, NSOMOD_RUMBLE_ENTRY);
+    Embed_SnapBind();
     snprintf(embed.data, sizeof(embed.data), "%s", dataPath);
     snprintf(embed.module, sizeof(embed.module), "%s", modulePath);
     embed.cfg = (NsomodConfig){ .data_path = embed.data, .sample_rate = EMBED_SAMPLE_RATE };
     if (!embed.api || embed.api->version != NSOMOD_API_VERSION || embed.api->fb_w <= 0 || embed.api->fb_h <= 0
         || (embed.api->channels != 1 && embed.api->channels != 2) || !embed.api->init(&embed.cfg)) {
         if (embed.so && !embed.reusedRetainedSo) dlclose(embed.so);
+        free(embed.ring);
         memset(&embed, 0, sizeof(embed));
         return false;
     }
@@ -392,6 +439,7 @@ bool Embed_Start(const char *modulePath, const char *dataPath, const char *state
         embed.api->shutdown();
         embed.moduleInitialized = false;
         if (!embed.reusedRetainedSo) dlclose(embed.so);
+        free(embed.ring);
         memset(&embed, 0, sizeof(embed));
         return false;
     }
@@ -466,6 +514,7 @@ void Embed_Stop(void)
     if (embed.externalDisplay) XCloseDisplay((Display *)embed.externalDisplay);
 #endif
     free(embed.externalFrameRGB);
+    free(embed.ring);
     SetExitKey(KEY_ESCAPE);
     memset(&embed, 0, sizeof(embed));
 }
@@ -652,6 +701,7 @@ static bool Embed_Reload(void)
         embed.moduleInitialized = true;
         embed.pendN = 0;
         embed.last = NULL;
+        Rewind_LocalClear();
         return true;
     }
     embed.api->shutdown();
@@ -660,6 +710,7 @@ static bool Embed_Reload(void)
     embed.so = NULL;
     embed.api = NULL;
     embed.rumble = NULL;
+    embed.snap = NULL;   /* the old copy's */
     N64Pad_Rumble(0.0f);
     if (oldSo == embedRetainedSo) {
         embedRetainedSo = NULL;
@@ -670,6 +721,7 @@ static bool Embed_Reload(void)
     embed.so = dlopen(embed.module, RTLD_NOW | RTLD_LOCAL);
     nsomod_get_api_fn get = embed.so ? (nsomod_get_api_fn)dlsym(embed.so, NSOMOD_ENTRY) : NULL;
     embed.rumble = embed.so ? (nsomod_rumble_fn)dlsym(embed.so, NSOMOD_RUMBLE_ENTRY) : NULL;
+    Embed_SnapBind();
     const NsomodApi *api = get ? get() : NULL;
     if (!api || api->version != NSOMOD_API_VERSION || api->fb_w != embed.fbw
         || api->fb_h != embed.fbh || api->channels != embed.channels || !api->init) {
@@ -683,6 +735,7 @@ static bool Embed_Reload(void)
     embed.moduleInitialized = true;
     embed.pendN = 0;
     embed.last = NULL;   /* the old copy's buffer */
+    Rewind_LocalClear();
     return true;
 }
 
@@ -1297,6 +1350,7 @@ static bool Embed_FinishLoad(void)
     UpdateTexture(embed.tex, f.rgb24);
     embed.last = f.rgb24;
     embed.blackT = EMBED_LOAD_SEC;
+    Rewind_LocalClear();   /* the history led to the frame before the load */
     Embed_SetStatus("Suspend point loaded");
     return true;
 }
@@ -1563,15 +1617,42 @@ bool Embed_Update(float dt)
     if (embed.external) return true;
 
     int n = Embed_PaceFrames(&embed.acc, dt, embed.fps);
+    bool rwPaused = false, rwBack = false, rwFf = false, fast = false;
+    if (embed.ring) Rewind_LocalCtl(&rwPaused, &rwBack, &rwFf);
+    if (rwPaused) { n = 0; embed.acc = 0.0; }
+    else if (rwFf) n *= EMBED_FF_SPEED;
     if (n > 0) {
         NsomodInput p1 = Embed_ReadPad();
         NsomodFrame f = { 0 };
-        for (int i = 0; i < n; i++) f = embed.api->frame(&p1);
+        for (int i = 0; i < n; i++) {
+            if (!embed.ring) { f = embed.api->frame(&p1); continue; }
+            Rewind_LocalCtl(&rwPaused, &rwBack, &rwFf);   /* a step stops by itself */
+            if (rwPaused) break;
+            size_t sz = embed.snap->size;
+            if (rwBack) {   /* the frame before: its snapshot, then that frame again */
+                NsomodInput none = { 0 };
+                if (Rewind_LocalHistory() == 0
+                    || !embed.snap->load(embed.ring + (size_t)((embed.rwFrame - 1) % EMBED_RW_FRAMES) * sz)) break;
+                f = embed.api->frame(&none);
+                embed.rwFrame--;
+                Rewind_LocalPublish(f.rgb24, f.width, f.height, true);
+                fast = true;
+                continue;
+            }
+            embed.snap->save(embed.ring + (size_t)((embed.rwFrame + 1) % EMBED_RW_FRAMES) * sz);
+            f = embed.api->frame(&p1);
+            embed.rwFrame++;
+            Rewind_LocalPublish(f.rgb24, f.width, f.height, false);
+            fast |= rwFf;
+        }
         if (embed.rumble) N64Pad_Rumble(embed.rumble());   /* held N64PAD_HOLD_MS: stops when frames stop */
-        UpdateTexture(embed.tex, f.rgb24);
-        embed.last = f.rgb24;
+        if (f.rgb24) {
+            UpdateTexture(embed.tex, f.rgb24);
+            embed.last = f.rgb24;
+        }
     }
-    Embed_PumpAudio();
+    if (fast) Embed_DropAudio();
+    else Embed_PumpAudio();
     return true;
 }
 

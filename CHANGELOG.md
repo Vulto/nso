@@ -4,6 +4,20 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Super Mario Bros as a PC port (NES, SMB Vanilla).** The PC Ports tab's A
+  gets it ready: NSO downloads its own build of the port in the background
+  (`nso-port-smb-linux-x86_64.tar.gz`, a separate asset of the NSO release,
+  `make port-assets`; not in the NSO tarball). The info menu's Version row
+  reads **Play as: PC port / Emulated** for SMB and switches between them
+  (saved in `config/versions-nes.txt`; choosing PC port also gets it ready).
+  The user's ROM is found in `roms/NES/` by SHA-1, read only. The port runs in
+  NSO's window with the emulated games' Suspend Menu, suspend points, CRT
+  Geometry, captions and the rewind / fast-forward screen: the same screen,
+  animations and legends, fed from NSO's own 600-frame snapshot history
+  (rewind.h local mode; the module exports `nsomod_snapshot`). Ports tab
+  legend shows A only while a port can be got ready. SMB1 only. Upstream
+  changes after the pinned 43777eb were reviewed: none fixes code at the pin
+  (v0.1.0 is older than it), so nothing was patched.
 - The status menu's **PC Ports** tab lists every PC port NSO can build for the
   system (all of its decompilation repos), with the Emulated tab's layout: the
   list on the right (box art + title), the focused port's state, box art and

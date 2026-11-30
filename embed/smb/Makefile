@@ -72,8 +72,9 @@ $(B)/smbmod_audio.o: smbmod_audio.cpp smbmod_audio.h $(B)/api.ok
 $(B)/smbmod.o: smbmod.c smbmod.h ../nsomod.h smbmod_audio.h $(B)/api.ok
 	$(CC) -std=c11 -O2 -Wall -Wextra $(PIC) $(INC) -c $< -o $@
 
+# PORT_STATIC=1 (make port-assets): the C++ runtime linked in, so the download runs on any glibc Linux.
 $(B)/libsmbmod.so: $(OBJS)
-	$(CXX) -shared -o $@ $(OBJS)
+	$(CXX) -shared $(if $(PORT_STATIC),-static-libstdc++ -static-libgcc -s) -o $@ $(OBJS)
 
 clean:
 	rm -rf $(B)

@@ -6,6 +6,7 @@
 #include <strings.h>
 
 #define VERSION_MAX_MEMBERS 32
+#define VERSION_PORT_LABEL "PC port"   /* config/versions-<id>.txt: the group plays its PC port */
 
 typedef struct {
     char key[VERSION_NAME];
@@ -798,6 +799,7 @@ static void Version_SaveGroup(int sys, const VerGroup *g)
     Version_ParseGame(sys, &verSrc[sys][g->raw[g->sel]], &v);
     Version_FileName(verSrc[sys][g->raw[g->sel]].rom, leaf, sizeof(leaf));
     label = leaf[0] ? leaf : (v.label[0] ? v.label : "Original");
+    if (Version_IsPort(sys, g->raw[g->sel])) label = VERSION_PORT_LABEL;   /* Play as: PC port */
     if (Version_SelSet(verSelText[sys], g->title, label, buf, sizeof(buf)) != 0) {
         fprintf(stderr, "NSO: versions list too long, not saved\n");
         return;
@@ -900,6 +902,11 @@ static int Version_SavedMember(int sys, const VerGroup *g, const char *saved,
 {
     int srcN = verSrcN[sys] ? *verSrcN[sys] : 0;
     if (!g || !saved || !saved[0] || !verSrc[sys]) return -1;
+    if (strcmp(saved, VERSION_PORT_LABEL) == 0) {   /* the PC port, while it can play */
+        for (int m = 0; m < g->n; m++)
+            if (Version_IsPort(sys, g->raw[m]) && (!play || play[m])) return m;
+        return -1;
+    }
     for (int m = 0; m < g->n; m++) {
         char leaf[256];
         int r = g->raw[m];
@@ -1134,6 +1141,29 @@ static void Version_LabelAt(int sys, const char *title, char *dst, size_t n, int
     if (verGrp[sys][gi].sel < 0 || verGrp[sys][gi].sel >= verGrp[sys][gi].n) return;
     Version_ParseGame(sys, &verSrc[sys][verGrp[sys][gi].raw[verGrp[sys][gi].sel]], &v);
     Version_FormatDisplay(verGrp[sys][gi].title, &v, dst, n);
+}
+
+/* A group with a PC port: the Version row reads "Play as: PC port / Emulated" (the emulated
+ * versions keep their region / patch label when there are several). False for other groups. */
+static bool Version_PlayAs(int sys, const char *title, char *dst, size_t n)
+{
+    int gi, roms = 0, srcN;
+    VerGroup *g;
+    VersionInfo v;
+    if (sys < 0 || sys >= SYSTEM_COUNT || !dst || n == 0) return false;
+    gi = Version_GroupByTitle(sys, title);
+    srcN = verSrcN[sys] ? *verSrcN[sys] : 0;
+    if (gi < 0 || !verSrc[sys]) return false;
+    g = &verGrp[sys][gi];
+    if (!Version_GroupHasPort(sys, g) || g->sel < 0 || g->sel >= g->n) return false;
+    for (int m = 0; m < g->n; m++) if (!Version_IsPort(sys, g->raw[m])) roms++;
+    int r = g->raw[g->sel];
+    if (r < 0 || r >= srcN) return false;
+    if (Version_IsPort(sys, r)) { snprintf(dst, n, "%s", T(S_DET_PCPORT)); return true; }
+    Version_ParseGame(sys, &verSrc[sys][r], &v);
+    if (roms > 1 && v.label[0]) snprintf(dst, n, "%s · %.100s", T(S_DET_EMULATED), v.label);
+    else snprintf(dst, n, "%s", T(S_DET_EMULATED));
+    return true;
 }
 
 static void Cover_Replace(int gameIdx);

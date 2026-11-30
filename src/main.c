@@ -40,6 +40,8 @@
 #include "lang.h"
 #define REPOS_IMPLEMENTATION
 #include "repos.h"
+#define PORTGET_IMPLEMENTATION
+#include "portget.h"
 #define COVERS_IMPLEMENTATION
 #include "covers.h"
 #define COVERREVEAL_IMPLEMENTATION
@@ -6541,6 +6543,95 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
     coverSlotN = count;
 }
 
+/* ---- PC ports NSO gets ready by itself (portget.h): the module is fetched in the background
+ * (the PC Ports tab's A, or choosing "PC port" in the info menu), then the game just plays. The
+ * download is the release asset next to the NSO tarball; NSO_PORTS_URL overrides the
+ * ".../releases/download/" prefix (a file:// tree for tests). ---- */
+typedef enum { PG_IDLE = 0, PG_BUSY, PG_FAIL } PgState;
+#define PG_MAX 8
+static PgState pgState[PG_MAX];
+static NsoProc pgProc[PG_MAX];
+#ifndef NSO_VERSION
+#define NSO_VERSION "0.2.1"
+#endif
+static const char *PortGet_Script =
+    "set -e\n"
+    "url=$1; dest=$2; file=$3\n"
+    "mkdir -p \"$dest\"\n"
+    "tmp=$(mktemp -d \"$dest/.nso-get.XXXXXX\")\n"
+    "trap 'rm -rf \"$tmp\"' EXIT\n"
+    "curl -fsSL --max-time 600 --retry 2 -A nso -o \"$tmp/p.tar.gz\" \"$url\"\n"
+    "mkdir \"$tmp/x\"\n"
+    "tar --no-same-owner --no-same-permissions -xzf \"$tmp/p.tar.gz\" -C \"$tmp/x\"\n"
+    "f=$(find \"$tmp/x\" -mindepth 2 -maxdepth 2 -type f -name \"$file\" | head -n 1)\n"
+    "[ -n \"$f\" ] && [ -s \"$f\" ]\n"
+    "[ \"$(head -c 4 \"$f\" | tail -c 3)\" = ELF ]\n"
+    "for x in \"$(dirname \"$f\")\"/*; do [ \"$x\" = \"$f\" ] || cp -f \"$x\" \"$dest/\"; done\n"
+    "chmod 644 \"$f\"\n"
+    "mv -f \"$f\" \"$dest/$file\"\n";
+
+static int PortGet_Index(const PortAsset *a) { return a ? (int)(a - port_assets) : -1; }
+
+static bool PortGet_Ready(const PortAsset *a)
+{
+    char rel[512];
+    if (!a) return false;
+    snprintf(rel, sizeof(rel), "%s/%s", a->dir, a->file);
+    return FileExists(GetDataPath(rel));
+}
+
+static PgState PortGet_State(const PortAsset *a)
+{
+    int i = PortGet_Index(a);
+    return (i >= 0 && i < PG_MAX) ? pgState[i] : PG_IDLE;
+}
+
+static void PortGet_Start(const PortAsset *a)
+{
+#ifndef _WIN32
+    int i = PortGet_Index(a);
+    char url[1024], dest[2112], prefix[700];
+    const char *env = getenv("NSO_PORTS_URL");
+    char *argv[8];
+    if (i < 0 || i >= PG_MAX || pgState[i] == PG_BUSY || PortGet_Ready(a)) return;
+    snprintf(prefix, sizeof(prefix), "%s", env && env[0] ? env : UPDATE_URL_PREFIX "releases/download/");
+    if (!PortGet_Url(prefix, NSO_VERSION, a, url, sizeof(url))) return;
+    snprintf(dest, sizeof(dest), "%s", GetDataPath(a->dir));
+    argv[0] = "sh"; argv[1] = "-c"; argv[2] = (char *)PortGet_Script; argv[3] = "nso-port-get";
+    argv[4] = url; argv[5] = dest; argv[6] = (char *)a->file; argv[7] = NULL;
+    pgProc[i] = NsoSpawnArgv(NULL, argv);
+    pgState[i] = NsoProcOk(pgProc[i]) ? PG_BUSY : PG_FAIL;
+#else
+    (void)a;
+#endif
+}
+
+static void PortGet_Poll(void)
+{
+#ifndef _WIN32
+    for (int i = 0; i < port_asset_count && i < PG_MAX; i++) {
+        int code = 0;
+        if (pgState[i] != PG_BUSY || !NsoSpawnExited(&pgProc[i], &code)) continue;
+        pgProc[i] = NsoProcNone();
+        pgState[i] = (code == 0 && PortGet_Ready(&port_assets[i])) ? PG_IDLE : PG_FAIL;
+        if (pgState[i] == PG_FAIL) fprintf(stderr, "NSO: could not get %s ready (exit %d)\n", port_assets[i].id, code);
+    }
+#endif
+}
+
+/* The game's own ROM: roms/<System>/ first (by SHA-1), else the config key's file if it is that ROM. */
+static bool PortGet_Rom(const PortAsset *a, const char *cfgValue, char *dst, size_t n)
+{
+    if (!a) return false;
+    if (PortGet_FindRom(a, GetDataPath(a->romDir), dst, n)) return true;
+    if (cfgValue && cfgValue[0]) {
+        snprintf(dst, n, "%s", cfgValue[0] == '/' ? cfgValue : GetDataPath(cfgValue));
+        if (PortGet_RomOk(a, dst)) return true;
+    }
+    dst[0] = '\0';
+    return false;
+}
+
 /* At startup, before any cover is loaded: apply each system's saved order. */
 #include "catpick.h"
 #include "version_ui.h"
@@ -6852,7 +6943,13 @@ static void Details_HandleInput(bool gpConfirm, bool gpBack,
         int dir = 0;
         if (IsKeyPressed(KEY_RIGHT) || gpRight) dir = 1;
         if (IsKeyPressed(KEY_LEFT) || gpLeft) dir = -1;
-        if (dir && Version_Cycle(currentSystem, GameIdx, dir)) Sfx_Play(SFX_CLICK);
+        if (dir && Version_Cycle(currentSystem, GameIdx, dir)) {
+            Sfx_Play(SFX_CLICK);
+            /* "PC port" chosen: NSO gets it ready in the background */
+            const GameEntry *now = &ActiveGames()[GameIdx];
+            const PortAsset *pa = PortGet_ForModule(now->dir, now->binary);
+            if (pa && !PortGet_Ready(pa)) PortGet_Start(pa);
+        }
     }
     if (hasInst && detailsRow == 1) {   /* Install is the highlighted row while offered */
         if (confirm) Repo_Enqueue(repo, true);
@@ -7040,7 +7137,11 @@ static void Details_Draw(Font font) {
         DrawRectangleRounded(rr, 2.0f * rad / rh, 12, Fade((Color){ 250, 252, 252, 255 }, a));
         if (focus) Details_GlowRect(rr, rad, fmaxf(2.0f, sh * 0.0045f), a);
         char line[256];
-        snprintf(line, sizeof(line), "%s:  ‹  %s  ›", T(S_DET_VERSION), verLab[0] ? verLab : "");
+        char playAs[VERSION_NAME];
+        if (Version_PlayAs(currentSystem, g->title, playAs, sizeof(playAs)))   /* a PC port and its ROM(s) */
+            snprintf(line, sizeof(line), "%s:  ‹  %s  ›", T(S_DET_PLAYAS), playAs);
+        else
+            snprintf(line, sizeof(line), "%s:  ‹  %s  ›", T(S_DET_VERSION), verLab[0] ? verLab : "");
         Details_Text(font, line, (Vector2){ tx, ry + (rh - rs) * 0.5f }, rs, rw - sw * 0.03f,
                      Fade(ink, a));
         rowY = ry + rh + rowGap;
@@ -7665,8 +7766,14 @@ static bool StartEmbeddedGame(const GameEntry *game) {
     FILE *f = fopen(cfg, "r");
     if (f) { n = fread(text, 1, sizeof(text) - 1, f); fclose(f); }
     text[n] = '\0';
-    if (!Cfg_Get(text, game->embedRomKey, rom, sizeof(rom)) || !rom[0]) { stateLoadPath[0] = '\0'; return false; }
-    snprintf(romPath, sizeof(romPath), "%s", rom[0] == '/' ? rom : GetDataPath(rom));
+    const PortAsset *pa = PortGet_ForModule(game->dir, game->binary);
+    if (!Cfg_Get(text, game->embedRomKey, rom, sizeof(rom))) rom[0] = '\0';
+    if (pa) {   /* found by its SHA-1, only read */
+        if (!PortGet_Rom(pa, rom, romPath, sizeof(romPath))) { stateLoadPath[0] = '\0'; return false; }
+    } else {
+        if (!rom[0]) { stateLoadPath[0] = '\0'; return false; }
+        snprintf(romPath, sizeof(romPath), "%s", rom[0] == '/' ? rom : GetDataPath(rom));
+    }
     snprintf(module, sizeof(module), "%s/%s", GetDataPath(game->dir), game->binary);
     Embed_Stop();   /* relaunched before the back transition ended */
     if (GameExitActive()) GameExit_Reset();
@@ -7680,6 +7787,15 @@ static bool StartEmbeddedGame(const GameEntry *game) {
     NsoSetEnv("AERO_RUMBLE", sysSettings[currentSystem].rumble ? "1" : "0");
     bool ok = Embed_Start(module, romPath, game->stateDir ? GetDataPath(game->stateDir) : NULL, stateLoadPath);
     stateLoadPath[0] = '\0';
+#ifndef _WIN32
+    /* Rewind / fast forward (rewind.h local mode): the screen Mednafen games have */
+    if (ok && Embed_CanRewind()) {
+        float sw = (float)GetScreenWidth(), sh = (float)GetScreenHeight();
+        Rewind_BeginLocal(sysSettings[currentSystem].pixel, sysSettings[currentSystem].scanlines,
+                          sysSettings[currentSystem].crtgeom && CrtGeom_Ready(), sysSettings[currentSystem].showControls,
+                          Embed_DestForScreen(ActiveEmbedScreen(), sw, sh, 256, 240));
+    }
+#endif
     return ok;
 }
 
@@ -9482,7 +9598,19 @@ int main(int argc, char **argv) {
         if (HideFlip_Active()) canNavigate = false;
         Pad_Update(dt);
 #ifndef _WIN32
-        if (Rewind_Session()) {
+        PortGet_Poll();
+        if (Rewind_IsLocal()) {   /* an in-process game: its own history (embed.h) */
+            if (!Embed_IsActive()) Rewind_End();
+            else {
+                bool inGame = currentState == EMBED && !Embed_IsParked() && !Embed_IsLeaving()
+                              && Embed_MenuOpacity() <= 0.0f && !GameExitActive();
+                bool pad = IsGamepadAvailable(0);
+                Rewind_Frame(dt, inGame, pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
+                             pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
+                             pad && IsGamepadButtonDown(0, NSO_BTN_B));
+                if (Rewind_MenuTap() && inGame) Embed_OpenMenu();
+            }
+        } else if (Rewind_Session()) {
             if (!waitingForGame) {
                 Rewind_End();
             } else {
@@ -9940,7 +10068,10 @@ int main(int argc, char **argv) {
                 T(S_CRT_ANGLE), T(S_CRT_ASPECT), T(S_CRT_CORNER), T(S_CRT_CSMOOTH), T(S_CRT_HALATION),
                 T(S_CRT_FILMIC), T(S_CRT_RESET) };
             if (Embed_MenuOpacity() > 0.0f) EnsureBlurResources(GetScreenWidth(), GetScreenHeight());
-            Embed_Draw(font, ActiveEmbedScreen(), text, blurShaderOk ? blurShader : (Shader){ 0 }, blurDirLoc);
+            if (Rewind_IsLocal() && Rewind_HidesGame()) ClearBackground(BLACK);   /* the rewind screen draws it */
+            else Embed_Draw(font, ActiveEmbedScreen(), text, blurShaderOk ? blurShader : (Shader){ 0 }, blurDirLoc);
+            if (Rewind_IsLocal() && Embed_MenuOpacity() <= 0.0f)
+                Rewind_Draw(font, T(S_RW_SUSPEND), T(S_RW_HOLDKEY), T(S_RW_REWIND), T(S_RW_FF), T(S_RW_BACK));
             DrawInfoBarEx(font, Embed_CrtOpen() ? T(S_EMB_CRT_INFO) : T(S_SIDEBAR_INFO), Embed_MenuOpacity(), 0.0f);
             if (gameExitPhase == GAME_EXIT_FADE || gameExitPhase == GAME_EXIT_CLOSE)
                 DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, gameExitT));

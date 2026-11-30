@@ -86,9 +86,21 @@ filters.
 
 **Statistics (S):** playable share and a per-game list for the current system.
 The Emulated tab scrapes box art. The **PC Ports** tab lists the system's PC
-ports (decompilations) NSO can build, with each one's state and box art (list
-only for now; up/down to browse); it is hidden on systems with none (Mega
-Drive). Tabs: PC Ports, Emulated, Statistics (Y cycles them).
+ports (decompilations) NSO can build, with each one's state and box art
+(up/down to browse); it is hidden on systems with none (Mega Drive). Tabs: PC
+Ports, Emulated, Statistics (Y cycles them).
+
+**Super Mario Bros PC port (NES):** in the PC Ports tab, A on SMB Vanilla gets
+it ready (NSO fetches its own build of the port in the background, from the
+NSO release; nothing to install by hand). In the game's info menu (X) the row
+**Play as: ‹ PC port / Emulated ›** switches between the port and Mednafen;
+the choice is kept like the version choice (`config/versions-nes.txt`), and
+choosing PC port also gets it ready. The port plays your own ROM: NSO finds the
+Super Mario Bros (World/USA) dump in `roms/NES/` by its SHA-1 (only read, never
+copied). It runs inside NSO's window with the same Suspend Menu (End / Guide or
+ZL+ZR), suspend points, CRT Geometry, captions, and the Switch-style rewind /
+fast-forward screen as emulated NES games (tap ZL / ZR or Backspace / Insert;
+600 frames of history kept by NSO). SMB1 only.
 
 ![Port status overlay](docs/screenshots/port-status.png)
 
