@@ -1,7 +1,7 @@
 /* embed.h - games that run inside NSO's window instead of as a child process.
  *
  * A GameEntry with embedRomKey set names an in-process module (dir/binary,
- * e.g. embed/smb/build/libsmbmod.so; API in embed/nsomod.h). NSO dlopen()s
+ * e.g. embed/smw/build/libsmwmod.so; API in embed/nsomod.h). NSO dlopen()s
  * it, calls one game frame per console frame from its own loop, uploads the
  * RGB framebuffer (NES 256x240, SNES 256x224, N64 640x480) to a texture drawn per
  * the system's screen settings, feeds the samples (mono or stereo) to a raylib

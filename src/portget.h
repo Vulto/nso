@@ -1,9 +1,11 @@
 /* portget.h - PC ports NSO gets ready by itself (the Scraper's PC Ports tab, A).
  *
- * A port listed here is played inside NSO's window (embed.h): NSO's own build of it (the module in
- * `dir`/`file`) is a separate download of each NSO release ("nso-port-<id>-linux-x86_64.tar.gz",
- * built with `make port-assets`), fetched in the background the first time. The user's own ROM is
- * found by its SHA-1 under roms/<System>/ and only read, never copied.
+ * A port listed here is played inside NSO's window (embed.h). NSO never ships the port: getting
+ * it ready downloads, in the background, (1) the port's official release from its own project
+ * (gameUrl, checked against gameSha256, unpacked as it is into `dir`) and (2) NSO's compatibility
+ * module for it (`file` in `dir`), a separate asset of each NSO release
+ * ("nso-compat-<id>-linux-x86_64.tar.gz", `make port-assets`). The module runs the official
+ * binary. The user's own ROM is found by its SHA-1 under roms/<System>/ and only read, never copied.
  * Pure C (file reads only); unit-tested in portget_test.c. */
 #ifndef NSO_PORTGET_H
 #define NSO_PORTGET_H
@@ -16,7 +18,10 @@ typedef struct {
     const char *repoDir;   /* nso_repos[].dir of the port (the Ports tab row) */
     const char *id;        /* asset name part */
     const char *dir;       /* NSO-relative install dir */
-    const char *file;      /* the module in dir (= GameEntry dir/binary) */
+    const char *file;      /* NSO's compatibility module in dir (= GameEntry dir/binary) */
+    const char *gameUrl;   /* the official release tarball, from the port's own project */
+    const char *gameSha256;/* lowercase hex of that tarball */
+    const char *gameBin;   /* its program, relative to dir once unpacked */
     const char *romDir;    /* NSO-relative folder searched for the ROM */
     long romSize;          /* bytes */
     const char *romSha1;   /* lowercase hex of the whole file */
@@ -29,7 +34,7 @@ extern const int port_asset_count;
 const PortAsset *PortGet_ForRepoDir(const char *repoDir);
 /* The asset whose module is dir/file (a GameEntry), or NULL. */
 const PortAsset *PortGet_ForModule(const char *dir, const char *file);
-/* "<prefix>v<version>/nso-port-<id>-linux-x86_64.tar.gz"; false if it does not fit. */
+/* "<prefix>v<version>/nso-compat-<id>-linux-x86_64.tar.gz"; false if it does not fit. */
 bool PortGet_Url(const char *prefix, const char *version, const PortAsset *a, char *dst, size_t n);
 void PortGet_Sha1(const void *data, size_t len, uint8_t out[20]);
 void PortGet_Hex(const uint8_t sha[20], char hex[41]);
@@ -51,9 +56,13 @@ bool PortGet_FindRom(const PortAsset *a, const char *root, char *dst, size_t n);
 #include <sys/stat.h>
 
 const PortAsset port_assets[] = {
-    /* SMB Vanilla (SMB1 only), embed/smb; the No-Intro "Super Mario Bros. (World)" dump with its header */
-    { "repos/nes/smbvanilla", "smb", "embed/smb/build", "libsmbmod.so", "roms/NES",
-      40976, "ea343f4e445a9050d4b4fbac2c77d0693b1d0922" },
+    /* SMB Vanilla 0.1.0 (Danny Spencer), run by embed/smb's libnsosmb.so (SMB1 only); the
+     * No-Intro "Super Mario Bros. (World)" dump with its header */
+    { "repos/nes/smbvanilla", "smb", "ports/smb", "libnsosmb.so",
+      "https://codeberg.org/dannysp/SMB-Vanilla/releases/download/v0.1.0/smb-vanilla-linux-x64_0.1.0.tar.gz",
+      "f049617a31d111c24c25e6012e018f50445d57b4518411d2142ab5ee4ca5a6ef",
+      "smb-vanilla-linux-x64_0.1.0/smbvanilla",
+      "roms/NES", 40976, "ea343f4e445a9050d4b4fbac2c77d0693b1d0922" },
 };
 const int port_asset_count = (int)(sizeof(port_assets) / sizeof(port_assets[0]));
 
@@ -79,7 +88,7 @@ const PortAsset *PortGet_ForModule(const char *dir, const char *file)
 bool PortGet_Url(const char *prefix, const char *version, const PortAsset *a, char *dst, size_t n)
 {
     if (!prefix || !version || !a || !dst || n == 0) return false;
-    int w = snprintf(dst, n, "%sv%s/nso-port-%s-linux-x86_64.tar.gz", prefix, version, a->id);
+    int w = snprintf(dst, n, "%sv%s/nso-compat-%s-linux-x86_64.tar.gz", prefix, version, a->id);
     return w > 0 && (size_t)w < n;
 }
 

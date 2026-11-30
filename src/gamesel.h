@@ -110,8 +110,8 @@ bool Gs_NeedsMet(const GamePipeline *p, bool (*exists)(const char *rel, void *u)
 const GamePipeline gs_pipelines[] = {
     { "nes", "Super Mario Bros", "smb",
       "https://codeberg.org/dannysp/SMB-Vanilla.git", "repos/nes/smbvanilla", "43777eb",
-      "make -C embed/smb",
-      "embed/smb/build/libsmbmod.so", "nes.smb_rom", "$ROM", NULL },
+      "make -C embed/smb install",
+      "ports/smb/libnsosmb.so", "nes.smb_rom", "$ROM", NULL },
     { "snes", "Super Mario World", "smw",
       "https://github.com/snesrev/smw.git", "repos/snes/smw", NULL,
       "{ [ -f repos/snes/smw/smw.sfc ] || cp \"$ROM\" repos/snes/smw/smw.sfc; }"

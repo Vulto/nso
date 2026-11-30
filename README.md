@@ -91,8 +91,12 @@ ports (decompilations) NSO can build, with each one's state and box art
 Ports, Emulated, Statistics (Y cycles them).
 
 **Super Mario Bros PC port (NES):** in the PC Ports tab, A on SMB Vanilla gets
-it ready (NSO fetches its own build of the port in the background, from the
-NSO release; nothing to install by hand). In the game's info menu (X) the row
+it ready: in the background NSO downloads the official SMB Vanilla 0.1.0 Linux
+release from its own project (codeberg.org/dannysp/SMB-Vanilla; checked by
+sha256, unpacked unchanged) and NSO's small compatibility module for it (from
+the NSO release), both into `ports/smb/`; nothing to install by hand. NSO never
+ships the port itself. The release needs SDL3 on the system (`libsdl3-0` /
+`SDL3` / `sdl3`), as its own README says. In the game's info menu (X) the row
 **Play as: ‹ PC port / Emulated ›** switches between the port and Mednafen;
 the choice is kept like the version choice (`config/versions-nes.txt`), and
 choosing PC port also gets it ready. The port plays your own ROM: NSO finds the

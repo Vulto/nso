@@ -6543,10 +6543,11 @@ static void Covers_SyncToGames(const GameEntry *games, int count, int shown)
     coverSlotN = count;
 }
 
-/* ---- PC ports NSO gets ready by itself (portget.h): the module is fetched in the background
- * (the PC Ports tab's A, or choosing "PC port" in the info menu), then the game just plays. The
- * download is the release asset next to the NSO tarball; NSO_PORTS_URL overrides the
- * ".../releases/download/" prefix (a file:// tree for tests). ---- */
+/* ---- PC ports NSO gets ready by itself (portget.h): in the background (the PC Ports tab's A, or
+ * choosing "PC port" in the info menu) NSO downloads the port's official release from its own
+ * project (sha256 checked, unpacked as it is) and NSO's compatibility module for it (the asset next
+ * to the NSO tarball), then the game just plays. NSO_PORTS_URL overrides the ".../releases/download/"
+ * prefix of NSO's asset (a file:// tree for tests). ---- */
 typedef enum { PG_IDLE = 0, PG_BUSY, PG_FAIL } PgState;
 #define PG_MAX 8
 static PgState pgState[PG_MAX];
@@ -6556,28 +6557,40 @@ static NsoProc pgProc[PG_MAX];
 #endif
 static const char *PortGet_Script =
     "set -e\n"
-    "url=$1; dest=$2; file=$3\n"
+    "url=$1; dest=$2; file=$3; gurl=$4; gsha=$5; gbin=$6\n"
     "mkdir -p \"$dest\"\n"
     "tmp=$(mktemp -d \"$dest/.nso-get.XXXXXX\")\n"
     "trap 'rm -rf \"$tmp\"' EXIT\n"
-    "curl -fsSL --max-time 600 --retry 2 -A nso -o \"$tmp/p.tar.gz\" \"$url\"\n"
-    "mkdir \"$tmp/x\"\n"
-    "tar --no-same-owner --no-same-permissions -xzf \"$tmp/p.tar.gz\" -C \"$tmp/x\"\n"
-    "f=$(find \"$tmp/x\" -mindepth 2 -maxdepth 2 -type f -name \"$file\" | head -n 1)\n"
-    "[ -n \"$f\" ] && [ -s \"$f\" ]\n"
-    "[ \"$(head -c 4 \"$f\" | tail -c 3)\" = ELF ]\n"
-    "for x in \"$(dirname \"$f\")\"/*; do [ \"$x\" = \"$f\" ] || cp -f \"$x\" \"$dest/\"; done\n"
-    "chmod 644 \"$f\"\n"
-    "mv -f \"$f\" \"$dest/$file\"\n";
+    "if [ ! -x \"$dest/$gbin\" ]; then\n"
+    "  curl -fsSL --max-time 600 --retry 2 -A nso -o \"$tmp/g.tar.gz\" \"$gurl\"\n"
+    "  echo \"$gsha  $tmp/g.tar.gz\" | sha256sum -c --status\n"
+    "  mkdir \"$tmp/g\"\n"
+    "  tar --no-same-owner -xzf \"$tmp/g.tar.gz\" -C \"$tmp/g\"\n"
+    "  top=${gbin%%/*}\n"
+    "  [ -f \"$tmp/g/$gbin\" ] && [ -x \"$tmp/g/$gbin\" ]\n"
+    "  rm -rf \"$dest/$top\"\n"
+    "  mv \"$tmp/g/$top\" \"$dest/$top\"\n"
+    "fi\n"
+    "if [ ! -s \"$dest/$file\" ]; then\n"
+    "  curl -fsSL --max-time 600 --retry 2 -A nso -o \"$tmp/p.tar.gz\" \"$url\"\n"
+    "  mkdir \"$tmp/x\"\n"
+    "  tar --no-same-owner --no-same-permissions -xzf \"$tmp/p.tar.gz\" -C \"$tmp/x\"\n"
+    "  f=$(find \"$tmp/x\" -mindepth 1 -maxdepth 2 -type f -name \"$file\" | head -n 1)\n"
+    "  [ -n \"$f\" ] && [ -s \"$f\" ]\n"
+    "  [ \"$(head -c 4 \"$f\" | tail -c 3)\" = ELF ]\n"
+    "  chmod 644 \"$f\"\n"
+    "  mv -f \"$f\" \"$dest/$file\"\n"
+    "fi\n";
 
 static int PortGet_Index(const PortAsset *a) { return a ? (int)(a - port_assets) : -1; }
 
 static bool PortGet_Ready(const PortAsset *a)
 {
-    char rel[512];
+    char rel[512], bin[512];
     if (!a) return false;
     snprintf(rel, sizeof(rel), "%s/%s", a->dir, a->file);
-    return FileExists(GetDataPath(rel));
+    snprintf(bin, sizeof(bin), "%s/%s", a->dir, a->gameBin);
+    return FileExists(GetDataPath(rel)) && FileExists(GetDataPath(bin));
 }
 
 static PgState PortGet_State(const PortAsset *a)
@@ -6592,13 +6605,14 @@ static void PortGet_Start(const PortAsset *a)
     int i = PortGet_Index(a);
     char url[1024], dest[2112], prefix[700];
     const char *env = getenv("NSO_PORTS_URL");
-    char *argv[8];
+    char *argv[11];
     if (i < 0 || i >= PG_MAX || pgState[i] == PG_BUSY || PortGet_Ready(a)) return;
     snprintf(prefix, sizeof(prefix), "%s", env && env[0] ? env : UPDATE_URL_PREFIX "releases/download/");
     if (!PortGet_Url(prefix, NSO_VERSION, a, url, sizeof(url))) return;
     snprintf(dest, sizeof(dest), "%s", GetDataPath(a->dir));
     argv[0] = "sh"; argv[1] = "-c"; argv[2] = (char *)PortGet_Script; argv[3] = "nso-port-get";
-    argv[4] = url; argv[5] = dest; argv[6] = (char *)a->file; argv[7] = NULL;
+    argv[4] = url; argv[5] = dest; argv[6] = (char *)a->file;
+    argv[7] = (char *)a->gameUrl; argv[8] = (char *)a->gameSha256; argv[9] = (char *)a->gameBin; argv[10] = NULL;
     pgProc[i] = NsoSpawnArgv(NULL, argv);
     pgState[i] = NsoProcOk(pgProc[i]) ? PG_BUSY : PG_FAIL;
 #else

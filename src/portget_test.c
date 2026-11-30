@@ -29,10 +29,12 @@ int main(void)
     const PortAsset *a = PortGet_ForRepoDir("repos/nes/smbvanilla");
     CHECK(a && strcmp(a->id, "smb") == 0);
     CHECK(PortGet_ForRepoDir("repos/nes/openmadoola") == NULL);
-    CHECK(PortGet_ForModule("embed/smb", "build/libsmbmod.so") == a);
+    CHECK(PortGet_ForModule("ports/smb", "libnsosmb.so") == a);
+    CHECK(PortGet_ForModule("embed/smb", "build/libsmbmod.so") == NULL);
+    CHECK(a && strncmp(a->gameUrl, "https://codeberg.org/dannysp/SMB-Vanilla/releases/download/", 59) == 0 && strlen(a->gameSha256) == 64);
     CHECK(PortGet_ForModule("embed/mm3", "build/libmm3mod.so") == NULL);
     CHECK(PortGet_Url("https://github.com/Vulto/nso/releases/download/", "0.2.1", a, url, sizeof(url)));
-    CHECK(strcmp(url, "https://github.com/Vulto/nso/releases/download/v0.2.1/nso-port-smb-linux-x86_64.tar.gz") == 0);
+    CHECK(strcmp(url, "https://github.com/Vulto/nso/releases/download/v0.2.1/nso-compat-smb-linux-x86_64.tar.gz") == 0);
 
     /* ROM search: size, then SHA-1; a test asset over a temp tree */
     char root[] = "/tmp/portget_testXXXXXX", sub[256], f1[300], f2[300], found[600];
@@ -43,7 +45,7 @@ int main(void)
     snprintf(f2, sizeof(f2), "%s/right.nes", sub);
     FILE *f = fopen(f1, "wb"); fwrite("abd", 1, 3, f); fclose(f);
     f = fopen(f2, "wb"); fwrite("abc", 1, 3, f); fclose(f);
-    PortAsset t = { "x", "t", "d", "m", root, 3, "a9993e364706816aba3e25717850c26c9cd0d89d" };
+    PortAsset t = { "x", "t", "d", "m", "u", "s", "b", root, 3, "a9993e364706816aba3e25717850c26c9cd0d89d" };
     CHECK(PortGet_RomOk(&t, f2));
     CHECK(!PortGet_RomOk(&t, f1));
     CHECK(PortGet_FindRom(&t, root, found, sizeof(found)) && strcmp(found, f2) == 0);

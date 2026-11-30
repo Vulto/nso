@@ -1,59 +1,53 @@
-# embed/smb - SMB Vanilla inside NSO's window
+# embed/smb - NSO's compatibility module for SMB Vanilla
 
-`libsmbmod.so` runs [SMB Vanilla](https://codeberg.org/dannysp/SMB-Vanilla)
-(a C decompilation of Super Mario Bros, no emulation) in NSO's own process:
-NSO calls one game frame per NES frame and draws the 256x240 picture itself
-(`src/embed.h`, NES card "Super Mario Bros (SMB Vanilla)").
+`build/libnsosmb.so` (from `smbcompat.c`, NSO's own code) lets NSO play the
+**official SMB Vanilla 0.1.0 Linux release**
+(<https://codeberg.org/dannysp/SMB-Vanilla/releases>, `smb-vanilla-linux-x64_0.1.0.tar.gz`,
+by Danny Spencer) inside NSO's window. NSO never ships SMB Vanilla, in source or
+compiled form: when the user gets the port ready (PC Ports tab, A, or
+"Play as: PC port"), NSO downloads that release from Codeberg (sha256
+`f049617a31d111c24c25e6012e018f50445d57b4518411d2142ab5ee4ca5a6ef`), unpacks it
+unchanged into `ports/smb/`, and downloads this module next to it
+(`src/portget.h`). The release needs SDL3 on the system.
 
-- `smbmod.h` - the module API shared with NSO (`smbmod_get_api()`).
-- `smbmod.c`, `smbmod_audio.*` - take the place of SMB Vanilla's SDL platform
-  layer (`src/platform/main_sdl.c`, `audio_sdl.cpp`).
-- `api_check.c`, `api_check_apu.cpp` - compile-time checks of every upstream
-  function / field the adapter uses.
+## How it works
 
-## Build
+One file, two roles:
 
-    make embed            # from the NSO root, or `make` here
+- **In NSO** it is a nsomod module (`embed/nsomod.h`). `init()` writes
+  `ports/smb/run/smbvanilla.ini` (software renderer, scale 1, NSO's sample rate,
+  fixed keys) and starts `smbvanilla <the user's ROM>` with this file in
+  `LD_PRELOAD`, SDL's dummy video and audio drivers, and a shared memory block.
+- **In smbvanilla** it replaces the SDL3 calls of the game's software path:
+  `SDL_PollEvent` (NSO's pad as key presses), `SDL_BlitSurfaceScaled` (the
+  256x240 frame is copied out), `SDL_UpdateWindowSurface` (end of a frame: the
+  game waits there for NSO's next request), `SDL_PutAudioStreamData` /
+  `SDL_GetAudioStreamQueued` (samples go to NSO), `SDL_Delay` (NSO paces the
+  frames), `SDL_CreateWindow` (hidden) and `SDL_GL_CreateContext` (none).
+  Between two frames NSO can also save or load the game's state: CPU RAM
+  0x800, PPU RAM 0x4000 and the PPU flags of the game's `SMB_STATE`, found
+  through the binary's own symbol table; the layout is that of the 0.1.0 build,
+  which the module checks by its GNU build ID
+  (`c44d6fc5c765da4746367b12c7558373aadfd051`) before attaching.
 
-Needs `repos/nes/smbvanilla` (Install it from the gear screen, or clone it
-with its `Nes_Snd_Emu` submodule). Its files are only read and compiled;
-objects and the `.so` go to `embed/smb/build/` (gitignored).
+That gives NSO's Suspend Menu, suspend points (`saves/nes/smb`), CRT Geometry,
+and the rewind / fast-forward screen (one snapshot per frame, `nsomod_snapshot`).
 
 ## ROM
 
 Never copied or committed. NSO finds it under `roms/NES/` by its SHA-1
-(ea343f4e445a9050d4b4fbac2c77d0693b1d0922, 40976 bytes; `src/portget.h`), and
-only reads it. Otherwise `config/nso.cfg` may name it, if it is that file:
+(ea343f4e445a9050d4b4fbac2c77d0693b1d0922, 40976 bytes; `src/portget.h`) and
+passes its path to the game, which only reads it. Otherwise `config/nso.cfg`
+may name it, if it is that file: `nes.smb_rom=...`.
 
-    nes.smb_rom=repos/nes/smb/Super Mario Bros (U).nes
+## Build and release asset
 
-## Release asset
+    make -C embed/smb            # build/libnsosmb.so (SDL3 headers needed to build)
+    make -C embed/smb install    # copy it into ports/smb (dev tree)
+    make port-assets             # dist/ports/nso-compat-smb-linux-x86_64.tar.gz (+ .sha256)
 
-`make port-assets` (NSO root) builds `dist/ports/nso-port-smb-linux-x86_64.tar.gz`
-(the module with the C++ runtime linked in, the port's licences, SOURCE.txt), to
-attach to the NSO release vX.Y.Z; NSO fetches it from
-`https://github.com/Vulto/nso/releases/download/vX.Y.Z/` when the user gets the
-port ready (PC Ports tab, or "Play as: PC port").
-
-## Rewind
-
-`nsomod_snapshot` (embed/nsomod.h) gives NSO the suspend-point state in memory;
-NSO keeps one per frame for the rewind / fast-forward screen (src/rewind.h local mode).
-
-## Upstream updates
-
-Written against SMB Vanilla **43777eb**. After a `git pull` in
-`repos/nes/smbvanilla`, run `make embed` again:
-
-- same API: it rebuilds against the new sources (a note says the checkout is
-  no longer at the pinned commit);
-- changed API: the build stops at the API check with
-  `smbvanilla API changed (pinned 43777eb): <function or field>`, and the
-  previous `build/libsmbmod.so` is left in place; adapt `smbmod.c`, then
-  move `PIN` in the Makefile;
-- moved / missing files: `smbvanilla layout changed ... missing <files>`.
-
-The checkout is never edited, so `git pull` there never conflicts.
-
-License: SMB Vanilla is GPL-3.0, Nes_Snd_Emu LGPL-2.1; loading the module
-in-process makes a combined work when distributed.
+Attach the asset to the NSO release vX.Y.Z; NSO fetches it from
+`https://github.com/Vulto/nso/releases/download/vX.Y.Z/`
+(`NSO_PORTS_URL` overrides that prefix, e.g. a `file://` tree for tests).
+A new SMB Vanilla release means a new URL, sha256, build ID and, if its
+`struct SMB_state` changed, new offsets in `smbcompat.c`.

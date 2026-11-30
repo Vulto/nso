@@ -62,36 +62,26 @@ dist/$(RELEASE_NAME).tar.gz: dist/nso nso-norumble.so README.md CHANGELOG.md
 	tar -C dist -czf $@ $(RELEASE_NAME)
 	@echo "Wrote $@"
 
-# PC ports NSO gets ready by itself (src/portget.h): one download per port, attached to the NSO release
-# (vVERSION) next to the NSO tarball, never inside it. Each holds NSO's build of the port's module, the
-# port's licences and where its source is (GPL-3.0: the source of what is shipped must stay published).
-# Needs the port checkouts at their pinned commits (embed/<id>/Makefile).
-PORT_ASSETS := dist/ports/nso-port-smb-linux-x86_64.tar.gz
+# PC ports NSO gets ready by itself (src/portget.h). NSO never ships a port: the user's NSO downloads
+# the port's official release from its own project, plus this asset, attached to the NSO release
+# (vVERSION) next to the NSO tarball. It holds only NSO's own compatibility module (embed/<id>).
+PORT_ASSETS := dist/ports/nso-compat-smb-linux-x86_64.tar.gz
 port-assets: $(PORT_ASSETS)
 
-dist/ports/nso-port-smb-linux-x86_64.tar.gz: embed/smb/Makefile embed/smb/smbmod.c embed/smb/smbmod.h \
-		embed/smb/smbmod_audio.cpp embed/smb/smbmod_audio.h embed/nsomod.h
+dist/ports/nso-compat-smb-linux-x86_64.tar.gz: embed/smb/Makefile embed/smb/smbcompat.c embed/nsomod.h
 	$(MAKE) -C embed/smb clean
-	$(MAKE) -C embed/smb PORT_STATIC=1
+	$(MAKE) -C embed/smb
 	rm -rf dist/ports/smb && mkdir -p dist/ports/smb
-	cp embed/smb/build/libsmbmod.so dist/ports/smb/
-	cp repos/nes/smbvanilla/LICENSE.md dist/ports/smb/LICENSE-SMB-Vanilla.md
-	cp repos/nes/smbvanilla/Nes_Snd_Emu/LICENSE dist/ports/smb/LICENSE-Nes_Snd_Emu
-	{ echo "SMB Vanilla (Super Mario Bros, SMB1) for NSO $(VERSION), linux-x86_64."; \
-	  echo "Port: https://codeberg.org/dannysp/SMB-Vanilla commit $$(git -C repos/nes/smbvanilla rev-parse HEAD) (GPL-3.0)"; \
-	  echo "  with Nes_Snd_Emu (LGPL-2.1), unmodified."; \
-	  echo "NSO adapter: https://github.com/Vulto/nso tree $$(git rev-parse HEAD) embed/smb (embed/nsomod.h)."; \
-	  echo "Built: make port-assets. No ROM, level data or graphics included: the game reads the user's own ROM."; \
-	} > dist/ports/smb/SOURCE.txt
+	cp -f embed/smb/build/libnsosmb.so dist/ports/smb/
 	tar -C dist/ports -czf $@ smb
-	sha256sum $@ > $@.sha256
+	cd dist/ports && sha256sum $(notdir $@) > $(notdir $@).sha256
 	@echo "Wrote $@"
 
 # Preloaded into external games when Rumble is off (src/norumble.c).
 nso-norumble.so: src/norumble.c
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
 
-# In-process modules: SMB Vanilla (repos/nes/smbvanilla), Mega Man 3
+# In-process modules: SMB Vanilla's compatibility module (embed/smb), Mega Man 3
 # (repos/nes/mm3-recomp), SMW, Star Fox SNES recomp, sm64ex, and AeroGauge
 # (repos/n64/aerogauge-recomp, which carries its NSO adapter), and Star Fox 64
 # (Starship, embed/starship).

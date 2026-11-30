@@ -1,5 +1,7 @@
 # Downloaded / built game trees and user ROMs
 repos/
+# PC ports NSO downloads (official releases + NSO's compatibility module; src/portget.h)
+/ports/
 
 # Mednafen source tree (own git repository; NES/SNES run through it)
 /mednafen/

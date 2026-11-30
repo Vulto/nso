@@ -37,6 +37,7 @@ typedef struct { const char *dir; StatusType type; } StatusDir;
  * friends). */
 static const StatusDir status_dirs[] = {
     { "embed/smb", ST_NATIVE },
+    { "ports/smb", ST_NATIVE },
     { "repos/nes/openmadoola", ST_NATIVE },
     { "repos/nes/opendana", ST_NATIVE },
     { "embed/mm3", ST_RECOMP },

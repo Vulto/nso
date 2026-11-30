@@ -38,11 +38,12 @@ PlatformEntry nes_platform = {
     .stateDir = "saves/nes/mednafen/states/" file, .externalSlots = true
 
 GameEntry nes_games[] = {
-    {   /* SMB Vanilla (repos/nes/smbvanilla) inside NSO's window: `make embed` */
+    {   /* SMB Vanilla's official release inside NSO's window, run by NSO's embed/smb compatibility
+         * module; both downloaded into ports/smb by the PC Ports tab (portget.h) */
         .title = "Super Mario Bros",
         .boxartPath = "assets/images/systems/nes/smb.png",
-        .dir = "embed/smb",
-        .binary = "build/libsmbmod.so",
+        .dir = "ports/smb",
+        .binary = "libnsosmb.so",
         .orient = SLOT_ORIENT_INHERIT,
         .stateDir = "saves/nes/smb",
         .embedRomKey = "nes.smb_rom",
