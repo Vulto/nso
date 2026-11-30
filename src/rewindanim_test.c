@@ -71,14 +71,20 @@ int main(void)
     near("re-press scale", RewindAnim_Look(&a).scale, before, 0.01f);
     if (a.phase != 1) { fprintf(stderr, "FAIL re-press phase\n"); fails++; }
 
-    /* strip: thumbnails one step per stride to the left of the centre, none ahead of the frame */
-    near("strip newest", RewindStrip_X(640, 176, 100, 96, 12), 640 - 176 * (4.0f / 12.0f), 0.01f);
-    near("strip older", RewindStrip_X(640, 176, 100, 84, 12), 640 - 176 * (16.0f / 12.0f), 0.01f);
-    near("strip ahead hidden", RewindStrip_X(640, 176, 100, 106, 12), REWIND_STRIP_OFF, 1.0f);
-    near("strip past the 4th step hidden", RewindStrip_X(640, 176, 100, 52, 12), REWIND_STRIP_OFF, 1.0f);
-    /* opacity: coming out from under the centre, opaque at one step, fading to the 4th */
-    near("alpha under centre", RewindStrip_Alpha(0.25f), 0.0f, 0.001f);
-    near("alpha coming out", RewindStrip_Alpha(0.75f), 0.5f, 0.001f);
+    /* strip: thumbnails in order, one step apart, the newest before the frame at 1 (no gap) */
+    {
+        const uint32_t sl[5] = { 60, 120, 180, 0, 240 };
+        near("rank newest", (float)RewindStrip_Rank(sl, 5, 180, 214.0f), 1.0f, 0.001f);
+        near("rank older", (float)RewindStrip_Rank(sl, 5, 60, 214.0f), 3.0f, 0.001f);
+        near("rank at the frame", (float)RewindStrip_Rank(sl, 5, 240, 240.0f), 0.0f, 0.001f);
+        near("frac mid", RewindStrip_Frac(sl, 5, 210.0f, 60), 0.5f, 0.001f);
+        near("frac on a thumbnail", RewindStrip_Frac(sl, 5, 240.0f, 60), 1.0f, 0.001f);
+        near("frac just past one", RewindStrip_Frac(sl, 5, 241.0f, 60), 1.0f / 60.0f, 0.001f);
+        near("x", RewindStrip_X(640, 176, 2.0f), 640 - 352, 0.01f);
+    }
+    /* opacity: under the selected frame opaque (covered), opaque at one step, fading to the 4th */
+    near("alpha under centre", RewindStrip_Alpha(0.25f), 1.0f, 0.001f);
+    near("alpha at centre", RewindStrip_Alpha(0.0f), 0.0f, 0.001f);
     near("alpha 1st", RewindStrip_Alpha(1.0f), 1.0f, 0.001f);
     near("alpha 2nd", RewindStrip_Alpha(2.0f), 2.0f / 3.0f, 0.001f);
     near("alpha 3rd", RewindStrip_Alpha(3.0f), 1.0f / 3.0f, 0.001f);

@@ -94,7 +94,8 @@ static struct {
     Window child;
     RewindAnim anim;
     Texture2D liveTex, slotTex[RW_SLOTS];
-    uint32_t slotLoaded[RW_SLOTS], seenSeq, liveW, liveH;   /* liveW / liveH: the frame in liveTex */
+    uint32_t slotLoaded[RW_SLOTS], seenSeq, liveW, liveH;
+    float frac;      /* the strip's slide (RewindStrip_Frac): follows the game while a key is held, 1 at rest */   /* liveW / liveH: the frame in liveTex */
     float gestT, retry, startT, pressAlpha;
     int picX, picY, picW, picH;
 } rw;
@@ -201,6 +202,7 @@ void Rewind_Begin(const char *shmPath, const char *menuDir, bool pixel, bool sca
     rw.crtgeom = crtgeom;
     rw.showControls = showControls;
     rw.session = true;
+    rw.frac = 1.0f;
     RewindAnim_Init(&rw.anim);
 }
 
@@ -342,6 +344,7 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
                     rw.stepTo = to;
                     rw.snapT = 0.0f;
                     rw.snap = true;
+                    rw.frac = 1.0f;
                     rw.shm->stop_at = (uint32_t)to;
                     rw.run = to < f ? 3 : 4;
                     rw.stepT = 0.0f;
@@ -376,6 +379,12 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
     }
     Rewind_SetHidden(!RewindAnim_RealWindowShows(&rw.anim));
     if (RewindAnim_Active(&rw.anim) && rw.shm && rw.texOk) Rewind_UploadLive();
+    if (rw.shm) {   /* held: the strip follows the game; at rest it eases back into whole slots */
+        int st = (int)rw.shm->stride ? (int)rw.shm->stride : 60;
+        if (rw.open && (rw.run == 1 || rw.run == 2))
+            rw.frac = RewindStrip_Frac(rw.shm->slot_frame, RW_SLOTS, (float)rw.shm->frame, st);
+        else if (rw.frac < 1.0f) rw.frac = fminf(1.0f, rw.frac + dt / REWIND_SNAP_SEC);
+    }
 }
 
 #ifdef NSO_RUNAHEAD
@@ -528,15 +537,22 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
             float th = REWIND_THUMB_H * k * look.thumbScale, tw = th * aspect;
             float step = tw + REWIND_GAP * k, cx = W * 0.5f, ty = top + REWIND_THUMB_DY * k;
             const uint8_t *base = (const uint8_t *)rw.map + RW_HEAD;
-            int frame = (int)s->frame, stride = (int)s->stride ? (int)s->stride : 60;
+            int frame = (int)s->frame;
             /* a tap's step: the strip slides to the target in REWIND_SNAP_SEC while the game catches up */
-            float sframe = rw.snap ? RewindStrip_SnapFrame(rw.stepFrom, rw.stepTo, rw.snapT) : (float)frame;
+            float e = RewindStrip_Ease(rw.snapT / REWIND_SNAP_SEC);
             for (int i = 0; i < RW_SLOTS; i++) {
                 uint32_t sf = s->slot_frame[i];
                 if (!sf) continue;
-                float mx = RewindStrip_X(cx, step, sframe, (int)sf, stride);
-                if (mx == REWIND_STRIP_OFF) continue;
-                float a = RewindStrip_Alpha(RewindStrip_Slot(sframe, (int)sf, stride)) * look.thumbAlpha;
+                float p;
+                if (rw.snap) {   /* from its place before the step to its place after it */
+                    float pa = (float)RewindStrip_Rank(s->slot_frame, RW_SLOTS, sf, (float)rw.stepFrom);
+                    float pb = (float)RewindStrip_Rank(s->slot_frame, RW_SLOTS, sf, (float)rw.stepTo);
+                    p = pa + (pb - pa) * e;
+                } else {
+                    p = (float)RewindStrip_Rank(s->slot_frame, RW_SLOTS, sf, (float)frame) - 1.0f + rw.frac;
+                }
+                float mx = RewindStrip_X(cx, step, p);
+                float a = RewindStrip_Alpha(p) * look.thumbAlpha;
                 if (a <= 0.003f) continue;
                 if (rw.slotLoaded[i] != sf) {
                     UpdateTextureRec(rw.slotTex[i], (Rectangle){ 0, 0, (float)rw.liveW, (float)rw.liveH },

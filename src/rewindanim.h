@@ -17,6 +17,7 @@
 #define NSO_REWINDANIM_H
 #include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #define REWIND_REF_FPS 59.7f
 #define REWIND_F0 86          /* first table frame (idle look) */
@@ -156,28 +157,36 @@ static inline void RewindAnim_Step(RewindAnim *a, bool rewinding, float dt)
     }
 }
 
-/* Thumbnail strip: the selected (live) frame sits at cx; the thumbnails Mednafen took earlier lie to
- * its left, one step (width + gap) per `stride` frames back, so the strip slides right while rewinding
- * (a thumbnail merges into the selected frame when the game reaches it) and left while fast-forwarding
- * (a new one comes out from under it). Thumbnails ahead of the frame are not shown (REWIND_STRIP_OFF). */
-#define REWIND_STRIP_OFF (-1.0e9f)
+/* Thumbnail strip: the selected (live) frame sits at cx and the thumbnails Mednafen took before it lie
+ * to its left in order, one step (width + gap) apart: the newest one before the frame at `p` = 1, the
+ * next at 2, ... (RewindStrip_Rank), so there is never a gap next to the selected frame. While a key is
+ * held the strip slides: `frac` (RewindStrip_Frac, 0..1 over the `stride` frames since the newest
+ * thumbnail) moves every thumbnail by frac - 1, the newest one coming out from under the selected frame
+ * while fast-forwarding and going back under it while rewinding. At rest frac is 1. */
 #define REWIND_STRIP_SLOTS 3.0f  /* 3 past thumbnails; they fade out over one more step */
-static inline float RewindStrip_Slot(float frame, int slotFrame, int stride)
+static inline int RewindStrip_Rank(const volatile uint32_t *slots, int n, uint32_t slotFrame, float frame)
 {
-    return (frame - (float)slotFrame) / (float)stride;   /* steps left of the centre */
+    int r = 0;   /* thumbnails from slotFrame up to (not including) the frame; 0: not before the frame */
+    for (int i = 0; i < n; i++)
+        if (slots[i] && slots[i] >= slotFrame && (float)slots[i] < frame) r++;
+    return r;
 }
-static inline float RewindStrip_X(float cx, float step, float frame, int slotFrame, int stride)
+static inline float RewindStrip_Frac(const volatile uint32_t *slots, int n, float frame, int stride)
 {
-    float p = RewindStrip_Slot(frame, slotFrame, stride);
-    if (p < 0.0f || p >= REWIND_STRIP_SLOTS + 1.0f) return REWIND_STRIP_OFF;
-    return cx - step * p;
+    uint32_t newest = 0;
+    for (int i = 0; i < n; i++)
+        if (slots[i] && (float)slots[i] < frame && slots[i] > newest) newest = slots[i];
+    if (!newest || stride <= 0) return 1.0f;
+    float f = (frame - (float)newest) / (float)stride;
+    return f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
 }
-/* Opacity of a thumbnail `p` steps left: fading in once it is half out from under the selected frame,
- * opaque at one step, then fading toward REWIND_STRIP_SLOTS + 1 steps. */
+static inline float RewindStrip_X(float cx, float step, float p) { return cx - step * p; }
+/* Opacity of a thumbnail `p` steps left: opaque up to one step (closer, the selected frame covers it),
+ * then fading toward REWIND_STRIP_SLOTS + 1 steps. */
 static inline float RewindStrip_Alpha(float p)
 {
     if (p <= 0.0f || p >= REWIND_STRIP_SLOTS + 1.0f) return 0.0f;
-    if (p < 1.0f) return p <= 0.5f ? 0.0f : (p - 0.5f) * 2.0f;   /* hidden while mostly under it */
+    if (p < 1.0f) return 1.0f;
     return 1.0f - (p - 1.0f) / REWIND_STRIP_SLOTS;
 }
 
