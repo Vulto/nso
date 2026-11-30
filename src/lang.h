@@ -32,7 +32,7 @@ typedef enum {
     S_REPO_INSTALLABLE, S_NOTE_INSTALL, S_NOTE_ROM, S_NOTE_INSTALLED, S_DET_INSTALL,
     /* details panel (grid X) */
     S_DET_SYSTEM, S_DET_SOURCE, S_DET_STATUS,
-    S_DET_INSTALLED, S_DET_NOT_INSTALLED, S_DET_UNAVAILABLE, S_DET_INFO,
+    S_DET_INSTALLED, S_DET_NOT_INSTALLED, S_DET_UNAVAILABLE, S_DET_INFO, S_DET_INFO_HIDDEN,
     S_DET_VERSION,
     /* in-system sidebar (grid B/O menu) and its Settings panel */
     S_SB_SINGLE, S_SB_TOGETHER, S_SB_ONLINE, S_SB_SETTINGS, S_COMING_SOON,
@@ -198,7 +198,8 @@ const char *const nso_strings[LANG_COUNT][S_COUNT] = {
         [S_DET_INSTALLED] = "Installed",
         [S_DET_NOT_INSTALLED] = "Not installed",
         [S_DET_UNAVAILABLE] = "Not available yet",
-        [S_DET_INFO] = "    🅐 Open      🅑 Back      🅨 Favorite   ",
+        [S_DET_INFO] = "    🅐 Open      🅑 Back      🅨 Favorite      󰰱 Hide   ",
+        [S_DET_INFO_HIDDEN] = "    🅐 Open      🅑 Back      🅨 Favorite      󰰱 Unhide   ",
         [S_DET_VERSION] = "Version",
         [S_SB_SINGLE] = "One player",
         [S_SB_TOGETHER] = "Two Players",
@@ -426,7 +427,8 @@ const char *const nso_strings[LANG_COUNT][S_COUNT] = {
         [S_DET_INSTALLED] = "Instalado",
         [S_DET_NOT_INSTALLED] = "Não instalado",
         [S_DET_UNAVAILABLE] = "Ainda não disponível",
-        [S_DET_INFO] = "    🅐 Abrir      🅑 Voltar      🅨 Favorito   ",
+        [S_DET_INFO] = "    🅐 Abrir      🅑 Voltar      🅨 Favorito      󰰱 Ocultar   ",
+        [S_DET_INFO_HIDDEN] = "    🅐 Abrir      🅑 Voltar      🅨 Favorito      󰰱 Mostrar   ",
         [S_DET_VERSION] = "Versão",
         [S_SB_SINGLE] = "Um jogador",
         [S_SB_TOGETHER] = "Jogar junto",

@@ -7173,7 +7173,7 @@ static void Details_Draw(Font font) {
                      Fade(ink, a));
     }
 
-    DrawInfoBarEx(font, T(S_DET_INFO), a, 0.0f);
+    DrawInfoBarEx(font, T(showHidden[currentSystem] ? S_DET_INFO_HIDDEN : S_DET_INFO), a, 0.0f);
 }
 
 
