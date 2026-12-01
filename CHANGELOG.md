@@ -4,6 +4,23 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Mario Kart 64: SpaghettiKart as an in-process port.** Like Star Fox
+  64: put your Mario Kart 64 (USA) ROM in `roms/N64/`, then A on
+  SpaghettiKart in the N64 PC Ports tab builds SpaghettiKart's pinned
+  official source on your machine with NSO's small patches and module
+  (`embed/spaghettikart`), keeping only `libspaghettikartmod.so`,
+  `libmk64game.so`, `mk64.o2r` and `spaghetti.o2r` in
+  `ports/N64/spaghettikart/`. The Mario Kart 64 card now runs that port
+  inside NSO (CRT Geometry, the Suspend Menu, Statistics counts it). A
+  SpaghettiKart settings entry below CRT Geometry opens Graphics (FPS:
+  Original 30, then 60, 120, 144, 165, 240, 360), Gameplay, Fixes, HUD,
+  Cheats and Developer extras. Saves and settings are in
+  `saves/n64/spaghettikart/`; on the first start a copy of
+  `saves/n64/mk64/` goes there (the old folder stays). No suspend points,
+  rewind or fast forward for this game yet (SpaghettiKart keeps the race
+  in C++ objects a snapshot cannot restore); the Suspend Menu hides Load
+  and Save for any in-process game without suspend points.
+
 - **Star Fox 64: fast forward at 4x with interpolation on.** At 60 fps
   and above, fast forward drew every game update two or more times and
   showed the extra pictures as frames, so it ran at about 2x. During fast

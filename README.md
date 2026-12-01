@@ -144,6 +144,25 @@ Starship's settings go to `saves/n64/starship/`. In game: the Suspend Menu
 (Home), suspend points, CRT Geometry, and the rewind / fast-forward screen
 (tap ZR; Star rewinds, ZR fast-forwards, B closes).
 
+**Mario Kart 64 PC port (N64, SpaghettiKart):** put your own Mario Kart 64
+(USA) `.z64` in `roms/N64/` (any subfolder; found by SHA-1, only read), then
+in the N64 PC Ports tab A on SpaghettiKart builds it on your machine the same
+way as Starship: the same tool check (plus `python3`), SpaghettiKart's
+official source at a pinned commit (github.com/HarbourMasters/SpaghettiKart,
+with libultraship and Torch at the commits it pins, sha256 checked), NSO's
+small patches and its own module (source inside `nso`, `embed/spaghettikart`),
+the asset archives `mk64.o2r` and `spaghetti.o2r` made from your ROM with
+SpaghettiKart's own extractor; only `libspaghettikartmod.so`, `libmk64game.so`,
+`mk64.o2r` and `spaghetti.o2r` stay in `ports/N64/spaghettikart/`, the source
+and the build are deleted, and a failed build keeps
+`ports/N64/spaghettikart/build.log`. Saves and SpaghettiKart's settings go to
+`saves/n64/spaghettikart/` (on the first start, a copy of an older
+`saves/n64/mk64/` goes there; the old folder stays). In game: the Suspend
+Menu (Home), CRT Geometry and SpaghettiKart settings (Graphics with an FPS
+choice, Gameplay, Fixes, HUD, Cheats, Developer). No suspend points, rewind or
+fast forward yet: SpaghettiKart keeps the race in C++ objects that a memory
+snapshot cannot restore, so those are hidden for this game.
+
 ![Port status overlay](docs/screenshots/port-status.png)
 
 **Image scraping and Hide unplayable:** per-system settings.
@@ -312,7 +331,8 @@ the Recompilation / Native source port statistics (build with
   non-MSAA target, then the picture is scaled to the output so the 2-pixel
   phosphor mask stays sharp. Where it applies:
   - **Games NSO draws itself** (the embedded modules: Super Mario Bros, Mega Man 3,
-    Super Mario World, Star Fox, Super Mario 64, Majora's Mask, Star Fox 64, AeroGauge),
+    Super Mario World, Star Fox, Super Mario 64, Majora's Mask, Star Fox 64, Mario Kart 64,
+    AeroGauge),
     including the pause menu's frozen frame, the return-to-grid zoom and the rewind
     overlay: raylib shader, built once at start. NES/SNES: the shader draws the scanlines
     (they follow the Scanlines toggle) instead of the plain dark bands. N64: always with its
@@ -333,10 +353,11 @@ the Recompilation / Native source port statistics (build with
     same 480-line source, so nothing is filtered twice. `nso` looks for the marker
     `nso-crtgeom-hook-v1` in `soh.elf`: an unpatched build keeps the CRT Geometry items hidden
     for Ocarina of Time (the game runs as before).
-  - **Mario Kart 64 (SpaghettiKart) and Banjo-Kazooie (Lighthouse):** the same libultraship
-    hook as Ocarina of Time, as `tools/spaghettikart-nsocrt.patch` and
-    `tools/lighthouse-nsocrt.patch` (`patch -p1` in `repos/n64/spaghettikart` /
-    `repos/n64/Lighthouse`, rebuild). These ports use NSO's generic End-menu launcher
+  - **Banjo-Kazooie (Lighthouse), and the older Mario Kart 64 SpaghettiKart binary:** the
+    same libultraship hook as Ocarina of Time, as `tools/lighthouse-nsocrt.patch` and
+    `tools/spaghettikart-nsocrt.patch` (`patch -p1` in `repos/n64/Lighthouse` /
+    `repos/n64/spaghettikart`, rebuild). Mario Kart 64 itself is now the in-process port
+    above, which NSO draws itself. These ports use NSO's generic End-menu launcher
     (`nso --menu-launcher`), which stops the game right after End, so the last frame would
     already be filtered. For `crtHook` games the launcher therefore creates the flag file
     `<state dir>/nso-crt-plain` (`NSO_CRTGEOM_PLAIN`), waits up to 2 s for the hook's

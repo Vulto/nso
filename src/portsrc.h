@@ -1,5 +1,5 @@
-/* portsrc.h - NSO's own module sources for the "build" ports (embed/sm64, embed/starship and
- * embed/nsomod.h), built into the nso binary. The PC Ports tab's A (portget.h) writes a port's files
+/* portsrc.h - NSO's own module sources for the "build" ports (embed/sm64, embed/starship,
+ * embed/spaghettikart and embed/nsomod.h), built into the nso binary. The PC Ports tab's A (portget.h) writes a port's files
  * to a staging folder and runs its recipe (embed/<id>/nso-build.sh, sourced by main.c's
  * PortGet_BuildScript), which builds them on the user's machine against the port's official source,
  * downloaded from its own project at a pinned commit (sha256 checked). Nothing of the ports (or of
@@ -81,10 +81,40 @@ static const PortSrcFile portsrc_starship[] = {
     { "embed/nsomod.h", portsrc_api, sizeof(portsrc_api) },
 };
 
+/* Mario Kart 64 (SpaghettiKart) */
+static const unsigned char portsrc_sk_makefile[] = {
+#embed "../embed/spaghettikart/Makefile"
+};
+static const unsigned char portsrc_sk_mod[] = {
+#embed "../embed/spaghettikart/spaghettimod.cpp"
+};
+static const unsigned char portsrc_sk_addpic[] = {
+#embed "../embed/spaghettikart/addpic.sh"
+};
+static const unsigned char portsrc_sk_recipe[] = {
+#embed "../embed/spaghettikart/nso-build.sh"
+};
+static const unsigned char portsrc_sk_patch[] = {
+#embed "../embed/spaghettikart/patches/spaghettikart.patch"
+};
+static const unsigned char portsrc_sk_lus_patch[] = {
+#embed "../embed/spaghettikart/patches/libultraship.patch"
+};
+static const PortSrcFile portsrc_spaghettikart[] = {
+    { "embed/spaghettikart/Makefile", portsrc_sk_makefile, sizeof(portsrc_sk_makefile) },
+    { "embed/spaghettikart/spaghettimod.cpp", portsrc_sk_mod, sizeof(portsrc_sk_mod) },
+    { "embed/spaghettikart/addpic.sh", portsrc_sk_addpic, sizeof(portsrc_sk_addpic) },
+    { "embed/spaghettikart/nso-build.sh", portsrc_sk_recipe, sizeof(portsrc_sk_recipe) },
+    { "embed/spaghettikart/patches/spaghettikart.patch", portsrc_sk_patch, sizeof(portsrc_sk_patch) },
+    { "embed/spaghettikart/patches/libultraship.patch", portsrc_sk_lus_patch, sizeof(portsrc_sk_lus_patch) },
+    { "embed/nsomod.h", portsrc_api, sizeof(portsrc_api) },
+};
+
 #define PORTSRC_N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 static const PortSrc portsrcs[] = {
     { "sm64", "embed/sm64/nso-build.sh", portsrc_sm64, PORTSRC_N(portsrc_sm64) },
     { "starship", "embed/starship/nso-build.sh", portsrc_starship, PORTSRC_N(portsrc_starship) },
+    { "spaghettikart", "embed/spaghettikart/nso-build.sh", portsrc_spaghettikart, PORTSRC_N(portsrc_spaghettikart) },
 };
 
 /* The sources of the build port with this PortAsset id, or NULL. */

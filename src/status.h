@@ -56,6 +56,7 @@ static const StatusDir status_dirs[] = {
     { "repos/n64/starship-src/build-cmake", ST_NATIVE },
     { "repos/n64/mk64", ST_NATIVE },
     { "repos/n64/spaghettikart/build-cmake", ST_NATIVE },
+    { "ports/N64/spaghettikart", ST_NATIVE },
     { "repos/n64/paperboat/build/ninja-debug", ST_NATIVE },
     { "repos/n64/ProjectMidas-v1.0.2b-linux", ST_NATIVE },
     { "embed/bk", ST_RECOMP },

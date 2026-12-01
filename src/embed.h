@@ -153,6 +153,8 @@ float Embed_MenuOpacity(void);
 bool Embed_CrtOpen(void);
 /* The per-port settings sub-screen (below CRT Geometry; same legend). */
 bool Embed_PortSetOpen(void);
+/* The port-settings menu row's StrId ("Starship settings", "SpaghettiKart settings"). */
+int Embed_PortsetTitle(void);
 void Embed_Stop(void);
 /* Full teardown: Embed_Stop plus discarding a keep_loaded module (switch game / quit NSO). */
 void Embed_Unload(void);
@@ -258,6 +260,7 @@ void Embed_DrawExternalResumeFrame(EmbedScreen screen) { (void)screen; }
 float Embed_MenuOpacity(void) { return 0.0f; }
 bool Embed_CrtOpen(void) { return false; }
 bool Embed_PortSetOpen(void) { return false; }
+int Embed_PortsetTitle(void) { return S_EMB_PORTSET; }
 void Embed_Stop(void) {}
 void Embed_Unload(void) {}
 bool Embed_IsActive(void) { return false; }
@@ -1423,8 +1426,15 @@ static bool Embed_MenuItemAvailable(int item)
 {
     if (item == EMBED_MENU_CRT) return crtSession.active;   /* CRT Geometry on for this game and adjustable */
     if (item == EMBED_MENU_PORTSET) return embed.cvar && Portset_TableForPath(embed.data);
-    return !embed.external || embed.externalSlots
-        || (item != EMBED_MENU_LOAD && item != EMBED_MENU_SAVE);
+    if (item != EMBED_MENU_LOAD && item != EMBED_MENU_SAVE) return true;
+    if (!embed.external) return embed.stateDir[0] != 0;   /* no suspend points (no state_save): no Load / Save */
+    return embed.externalSlots;
+}
+
+int Embed_PortsetTitle(void)
+{
+    const PortsetTable *t = Portset_TableForPath(embed.data);
+    return t ? t->title : S_EMB_PORTSET;
 }
 
 static int Embed_NextMenuItem(int item, int direction)

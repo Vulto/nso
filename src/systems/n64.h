@@ -130,12 +130,10 @@ GameEntry n64_games[] = {
     {
         .title = "Mario Kart 64",
         .boxartPath = "assets/images/systems/n64/Mario_Kart_64_NSO.png",
-        .dir = "repos/n64/spaghettikart/build-cmake",
-        .binary = "./Spaghettify",
-        .appDir = "saves/n64/mk64",   /* config, saves and mk64.o2r */
-        .env = "SHIP_HOME=@saves/n64/mk64",   /* libultraship app dir */
+        .dir = "ports/N64/spaghettikart",   /* SpaghettiKart inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/spaghettikart install` */
+        .binary = "libspaghettikartmod.so",
         .orient = SLOT_ORIENT_INHERIT,
-        .crtHook = true,
+        .embedRomKey = "n64.spaghettikart_dir",   /* config and saves (mk64.o2r / spaghetti.o2r here win over ports/N64/spaghettikart's); no suspend points */
     },
     {
         .title = "Mario Party 3",

@@ -1,0 +1,173 @@
+diff --git a/src/fast/backends/gfx_sdl2.cpp b/src/fast/backends/gfx_sdl2.cpp
+index 15c5415..29f1491 100644
+--- a/src/fast/backends/gfx_sdl2.cpp
++++ b/src/fast/backends/gfx_sdl2.cpp
+@@ -38,6 +38,16 @@
+ 
+ #include "ship/window/gui/Gui.h"
+ #include "fast/Fast3dGui.h"
++#include <cstdlib>
++#include <vector>
++
++#if defined(__linux__)
++/* NSO in-process module hook (defined by the embedding module). */
++extern "C" void NsoLusCaptureFrame(const uint8_t* rgba, int width, int height) __attribute__((weak));
++static bool NsoLusEmbedded() {
++    return std::getenv("NSO_EMBED_MODE") != nullptr;
++}
++#endif
+ 
+ #ifdef _WIN32
+ #include <WTypesbase.h>
+@@ -319,6 +329,13 @@ static LRESULT CALLBACK gfx_sdl_wnd_proc(HWND h_wnd, UINT message, WPARAM w_para
+ 
+ void GfxWindowBackendSDL2::Init(const char* gameName, const char* gfxApiName, bool startFullScreen, uint32_t width,
+                                 uint32_t height, int32_t posX, int32_t posY) {
++#if defined(__linux__)
++    if (NsoLusEmbedded()) {
++        width = 640;
++        height = 480;
++        startFullScreen = false;
++    }
++#endif
+     mWindowWidth = width;
+     mWindowHeight = height;
+ 
+@@ -379,6 +396,12 @@ void GfxWindowBackendSDL2::Init(const char* gameName, const char* gfxApiName, bo
+     Uint32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+ #endif
+ 
++#if defined(__linux__)
++    if (NsoLusEmbedded()) {
++        flags = SDL_WINDOW_HIDDEN;
++    }
++#endif
++
+     if (use_opengl) {
+         flags = flags | SDL_WINDOW_OPENGL;
+     } else {
+@@ -746,6 +769,22 @@ void GfxWindowBackendSDL2::SwapBuffersBegin() {
+         SDL_RenderSetVSync(mRenderer, mVsyncEnabled ? 1 : 0);
+     }
+ 
++#if defined(__linux__)
++    /* NSO paces embedded frames and presents the captured image itself. */
++    if (NsoLusEmbedded() && NsoLusCaptureFrame != nullptr) {
++        static std::vector<uint8_t> rgba;
++        int width = 0, height = 0;
++        SDL_GL_GetDrawableSize(mWnd, &width, &height);
++        if (width > 0 && height > 0) {
++            rgba.resize(static_cast<size_t>(width) * height * 4);
++            glFinish();
++            glPixelStorei(GL_PACK_ALIGNMENT, 1);
++            glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
++            NsoLusCaptureFrame(rgba.data(), width, height);
++        }
++        return;
++    }
++#endif
+     SyncFramerateWithTime();
+     SDL_GL_SwapWindow(mWnd);
+ }
+diff --git a/src/libultraship/bridge/audiobridge.cpp b/src/libultraship/bridge/audiobridge.cpp
+index b2efe1f..1f1f207 100644
+--- a/src/libultraship/bridge/audiobridge.cpp
++++ b/src/libultraship/bridge/audiobridge.cpp
+@@ -1,10 +1,24 @@
+ #include "libultraship/bridge/audiobridge.h"
+ #include "ship/Context.h"
+ #include "ship/audio/Audio.h"
++#include <cstdlib>
++
++#if defined(__linux__)
++/* NSO in-process module hooks (defined by the embedding module): sample frames buffered there, and
++ * the game's audio taken there instead of libultraship's player. */
++extern "C" int NsoLusAudioBuffered(void) __attribute__((weak));
++extern "C" bool NsoLusCaptureAudio(const uint8_t* bytes, size_t length) __attribute__((weak));
++#define NSO_LUS_AUDIO (std::getenv("NSO_EMBED_MODE") != nullptr && NsoLusAudioBuffered != nullptr)
++#endif
+ 
+ extern "C" {
+ 
+ int32_t AudioPlayerBuffered() {
++#if defined(__linux__)
++    if (NSO_LUS_AUDIO) {
++        return NsoLusAudioBuffered();
++    }
++#endif
+     auto audio = Ship::Context::GetRawInstance()->GetAudio()->GetAudioPlayer();
+     if (audio == nullptr) {
+         return 0;
+@@ -19,6 +33,11 @@ int32_t AudioPlayerBuffered() {
+ 
+ int32_t AudioPlayerGetDesiredBuffered() {
+     auto audio = Ship::Context::GetRawInstance()->GetAudio()->GetAudioPlayer();
++#if defined(__linux__)
++    if (NSO_LUS_AUDIO) {
++        return audio != nullptr && audio->GetDesiredBuffered() > 0 ? audio->GetDesiredBuffered() : 1100;
++    }
++#endif
+     if (audio == nullptr) {
+         return 0;
+     }
+@@ -51,6 +70,11 @@ int32_t GetNumAudioChannels() {
+ }
+ 
+ void AudioPlayerPlayFrame(const uint8_t* buf, size_t len) {
++#if defined(__linux__)
++    if (NSO_LUS_AUDIO && NsoLusCaptureAudio != nullptr && NsoLusCaptureAudio(buf, len)) {
++        return;
++    }
++#endif
+     auto audio = Ship::Context::GetRawInstance()->GetAudio()->GetAudioPlayer();
+     if (audio == nullptr) {
+         return;
+diff --git a/src/libultraship/libultra/os.cpp b/src/libultraship/libultra/os.cpp
+index c19241a..d8f605b 100644
+--- a/src/libultraship/libultra/os.cpp
++++ b/src/libultraship/libultra/os.cpp
+@@ -2,6 +2,11 @@
+ #include <SDL2/SDL.h>
+ #include <ratio>
+ 
++#if defined(__linux__)
++/* NSO in-process module hook (defined by the embedding module). */
++extern "C" bool NsoLusWriteControllerInput(OSContPad* pad) __attribute__((weak));
++#endif
++
+ // Establish a chrono duration for the N64 46.875MHz clock rate
+ typedef std::ratio<3000, 64> n64ClockRatio;
+ typedef std::ratio_divide<std::micro, n64ClockRatio> n64CycleRate;
+@@ -29,6 +34,12 @@ int32_t osContStartReadData(OSMesgQueue* mesg) {
+ void osContGetReadData(OSContPad* pad) {
+     memset(pad, 0, sizeof(OSContPad) * __osMaxControllers);
+ 
++#if defined(__linux__)
++    if (NsoLusWriteControllerInput != nullptr && NsoLusWriteControllerInput(pad)) {
++        return;
++    }
++#endif
++
+     Ship::Context::GetRawInstance()->GetControlDeck()->WriteToPad(pad);
+ }
+ 
+diff --git a/src/ship/Context.cpp b/src/ship/Context.cpp
+index 361a1f7..0f69912 100644
+--- a/src/ship/Context.cpp
++++ b/src/ship/Context.cpp
+@@ -474,6 +474,15 @@ std::string Context::GetShortName() const {
+ }
+ 
+ std::string Context::GetAppBundlePath() {
++#if defined(__linux__)
++    /* NSO in-process module: bundled port assets live beside the module. */
++    if (std::getenv("NSO_EMBED_MODE") != nullptr) {
++        const char* embedPath = std::getenv("SHIP_APP_DIR");
++        if (embedPath != nullptr && embedPath[0] != '\0') {
++            return std::string(embedPath);
++        }
++    }
++#endif
+ #if defined(__ANDROID__)
+     const char* externaldir = SDL_AndroidGetExternalStoragePath();
+     if (externaldir != NULL) {

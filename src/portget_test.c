@@ -56,6 +56,15 @@ int main(void)
           && strstr(sf->romSha1, "09f0d105f476b00efa5303a3ebc42e60a7753b7a"));
     CHECK(sf && sf->dataDir && strcmp(sf->dataDir, "saves/n64/starship") == 0);
 
+    /* Mario Kart 64: built here from SpaghettiKart's own source at the pin, against the user's US .z64 */
+    const PortAsset *mk = PortGet_ForRepoDir("repos/n64/spaghettikart");
+    CHECK(mk && strcmp(mk->id, "spaghettikart") == 0 && mk->build == 1);
+    CHECK(PortGet_ForModule("ports/N64/spaghettikart", "libspaghettikartmod.so") == mk);
+    CHECK(mk && strcmp(mk->gameUrl, "https://github.com/HarbourMasters/SpaghettiKart/archive/ce0f9358f0505bbdeb76b1aff7a25556cda3fdef.tar.gz") == 0);
+    CHECK(mk && strlen(mk->gameSha256) == 64 && strcmp(mk->gameBin, "libmk64game.so") == 0);
+    CHECK(mk && mk->romSize == 12582912 && strcmp(mk->romSha1, "579c48e211ae952530ffc8738709f078d5dd215e") == 0);
+    CHECK(mk && mk->dataDir && strcmp(mk->dataDir, "saves/n64/spaghettikart") == 0);
+
     /* ROM search: size, then SHA-1; a test asset over a temp tree */
     char root[] = "/tmp/portget_testXXXXXX", sub[256], f1[300], f2[300], found[600];
     CHECK(mkdtemp(root) != NULL);

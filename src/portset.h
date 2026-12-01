@@ -1,7 +1,8 @@
 /* portset.h - per-port settings for the pause-menu page under CRT Geometry
  * (embed.h). The page copies that menu's layout; this file is only the list,
- * values and visibility. Other ports can add a table later; only Starship has
- * one now. Values live in the port's own CVars (starship.cfg.json). */
+ * values and visibility: one table per port (Starship, SpaghettiKart), picked by
+ * the port's save folder. Values live in the port's own CVars (starship.cfg.json,
+ * spaghettify.cfg.json). */
 #ifndef NSO_PORTSET_H
 #define NSO_PORTSET_H
 
@@ -172,8 +173,92 @@ static const PortsetItem portsetStarship[] = {
     { PORTSET_RESET, S_CRT_RESET, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
 };
 
+/* Mario Kart 64 / SpaghettiKart ------------------------------------------ */
+
+/* SpaghettiKart's "Original" is 30 (the game's own rate); its slider goes up to 480. */
+static const int portsetSkFpsVal[] = { 30, 60, 120, 144, 165, 240, 360 };
+static const int portsetSkFpsLab[] = {
+    S_PORTSET_FPS_ORIG, S_PORTSET_FPS_60, S_PORTSET_FPS_120,
+    S_PORTSET_FPS_144, S_PORTSET_FPS_165, S_PORTSET_FPS_240, S_PORTSET_FPS_360
+};
+static const int portsetSkStartLab[] = {
+    S_PORTSET_START_BOTH, S_PORTSET_START_AUTH, S_PORTSET_START_MENU, S_PORTSET_START_MAIN
+};
+
+/* The groups Starship's page has (no Restoration in SpaghettiKart); not its audio, controls,
+ * window / renderer / vsync settings, menu look or debug windows. Defaults are the game's own. */
+static const PortsetItem portsetSpaghettiKart[] = {
+    { PORTSET_GROUP, S_PORTSET_GFX, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+    { PORTSET_ENUM, S_PORTSET_FPS, "gInterpolationFPS", 0, 0, 30, 1,
+      portsetSkFpsVal, portsetSkFpsLab, 7, false, PS_NONE },
+    { PORTSET_ENUM, S_PORTSET_MSAA, "gMSAAValue", 1, 8, 1, 1,
+      portsetMsaaVal, NULL, 4, false, PS_NONE },
+    { PORTSET_FLOAT, S_PORTSET_IRES, "gInternalResolution", 0.5f, 2.f, 1.f, 0.05f,
+      NULL, NULL, 0, false, PS_NONE },
+    PS_BOOL(S_PORTSET_ADV, "gAdvancedResolution.Enabled", false, false, PS_NONE),
+    { PORTSET_ASPECT, S_PORTSET_FORCE_AR, NULL, 0, 0, 0, 1, NULL, portsetAspectLab, 7,
+      false, PS_NEED_FLAG(PORTSET_NEED_ADV) },
+    { PORTSET_FLOAT, S_PORTSET_AR_X, "gAdvancedResolution.AspectRatioX", 0.1f, 32.f, 16.f, 0.1f,
+      NULL, NULL, 0, false, PS_NEED_FLAG(PORTSET_NEED_CUSTOM) },
+    { PORTSET_FLOAT, S_PORTSET_AR_Y, "gAdvancedResolution.AspectRatioY", 0.1f, 32.f, 9.f, 0.1f,
+      NULL, NULL, 0, false, PS_NEED_FLAG(PORTSET_NEED_CUSTOM) },
+    { PORTSET_ENUM, S_PORTSET_FILTER, "gTextureFilter", 0, 2, 0, 1,
+      portsetFilterVal, portsetFilterLab, 3, true, PS_NONE },
+    PS_BOOL(S_PORTSET_ALTASSETS, "gEnhancements.Mods.AlternateAssets", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_NOLOD, "gDisableLod", true, false, PS_NONE),
+    PS_BOOL(S_PORTSET_NOCULL, "gNoCulling", false, false, PS_NONE),
+    { PORTSET_FLOAT, S_PORTSET_FARFRUST, "gFarFrustrum", 0.f, 10000.f, 10000.f, 100.f,
+      NULL, NULL, 0, false, PS_NEED_CVAR("gNoCulling", 1) },
+
+    { PORTSET_GROUP, S_PORTSET_GAMEPLAY, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+    { PORTSET_ENUM, S_PORTSET_STARTUP, "gSkipIntro", 0, 3, 0, 1,
+      NULL, portsetSkStartLab, 4, false, PS_NONE },
+    PS_BOOL(S_PORTSET_PAKSCREEN, "gControllerPakScreen", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_HARDCPU, "gHarderCPU", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_NORUBBER, "gDisableRubberbanding", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_CUSTOMCC, "gEnableCustomCC", false, false, PS_NONE),
+    { PORTSET_FLOAT, S_PORTSET_CCVAL, "gCustomCC", 0.f, 1000.f, 150.f, 10.f,
+      NULL, NULL, 0, false, PS_NEED_CVAR("gEnableCustomCC", 1) },
+    PS_BOOL(S_PORTSET_LOOKBACK, "gLookBehind", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_MPNOCUTS, "gMultiplayerNoFeatureCuts", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_UNIQUECHAR, "gUniqueCharacterSelections", true, false, PS_NONE),
+    PS_BOOL(S_PORTSET_NOITEMBOX, "gDisableItemboxes", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_MARTY, "gAllThwompsAreMarty", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_BOMBCHASE, "gAllBombKartsChase", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_GOFISH, "gGoFish", false, false, PS_NONE),
+    { PORTSET_INT, S_PORTSET_TRAINS, "gNumTrains", 0, 19, 2, 1, NULL, NULL, 0, false, PS_NONE },
+    { PORTSET_INT, S_PORTSET_CARRIAGES, "gNumCarriages", 0, 74, 5, 1, NULL, NULL, 0, false, PS_NONE },
+    PS_BOOL(S_PORTSET_TENDER, "gHasTender", true, false, PS_NONE),
+    { PORTSET_INT, S_PORTSET_TRUCKS, "gNumTrucks", 0, 50, 7, 1, NULL, NULL, 0, false, PS_NONE },
+    { PORTSET_INT, S_PORTSET_BUSES, "gNumBuses", 0, 50, 7, 1, NULL, NULL, 0, false, PS_NONE },
+    { PORTSET_INT, S_PORTSET_TANKERS, "gNumTankerTrucks", 0, 50, 7, 1, NULL, NULL, 0, false, PS_NONE },
+    { PORTSET_INT, S_PORTSET_CARS, "gNumCars", 0, 50, 7, 1, NULL, NULL, 0, false, PS_NONE },
+
+    { PORTSET_GROUP, S_PORTSET_FIXES, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+    PS_BOOL(S_PORTSET_SHELLS, "gShellsShootStraight", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_FIXVIS, "gFixVisuals", false, false, PS_NONE),
+
+    { PORTSET_GROUP, S_PORTSET_HUD, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+    PS_BOOL(S_PORTSET_SPEEDO, "gEnableDigitalSpeedometer", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_SKVER, "gShowSpaghettiVersion", true, false, PS_NONE),
+    PS_BOOL(S_PORTSET_PORTRAITS, "gBetterResultPortraits", false, false, PS_NONE),
+
+    { PORTSET_GROUP, S_PORTSET_CHEATS, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+    PS_BOOL(S_PORTSET_MOONJUMP, "gEnableMoonJump", false, false, PS_NONE),
+    PS_BOOL(S_PORTSET_NOWALL, "gNoWallColision", false, false, PS_NONE),
+    { PORTSET_FLOAT, S_PORTSET_MINH, "gMinHeight", -50.f, 50.f, 0.f, 1.f,
+      NULL, NULL, 0, false, PS_NEED_CVAR("gNoWallColision", 1) },
+
+    { PORTSET_GROUP, S_PORTSET_DEV, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+    PS_BOOL(S_PORTSET_DEBUG, "gEnableDebugMode", false, false, PS_NONE),
+
+    { PORTSET_RESET, S_CRT_RESET, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+};
+
 static const PortsetTable portsetTables[] = {
     { "starship", S_EMB_PORTSET, portsetStarship, (int)(sizeof(portsetStarship) / sizeof(portsetStarship[0])) },
+    { "spaghettikart", S_EMB_PORTSET_SK, portsetSpaghettiKart,
+      (int)(sizeof(portsetSpaghettiKart) / sizeof(portsetSpaghettiKart[0])) },
 };
 
 static inline const char *Portset_Basename(const char *path)
@@ -384,6 +469,7 @@ static inline void Portset_ValueText(const PortsetItem *it, char *out, int outn,
         float v = getf(it->cvar, it->def);
         if (it->cvar && strcmp(it->cvar, "gInternalResolution") == 0)
             snprintf(out, (size_t)outn, "%d%%", (int)(v * 100.f + 0.5f));
+        else if (it->step >= 1.f) snprintf(out, (size_t)outn, "%.0f", v);   /* whole steps: no decimals */
         else snprintf(out, (size_t)outn, "%.1f", v);
         return;
     }

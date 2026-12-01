@@ -12,6 +12,9 @@ HDRS += src/romid.h src/catpick.h src/portget.h src/portsrc.h src/portset.h
 HDRS += embed/nsomod.h embed/sm64/Makefile embed/sm64/sm64mod.c embed/sm64/sm64glue.c embed/sm64/reloc.h embed/sm64/nso-build.sh
 HDRS += embed/starship/Makefile embed/starship/starshipmod.cpp embed/starship/addpic.sh embed/starship/nso-build.sh
 HDRS += embed/starship/patches/starship.patch embed/starship/patches/libultraship.patch
+HDRS += embed/spaghettikart/Makefile embed/spaghettikart/spaghettimod.cpp embed/spaghettikart/addpic.sh
+HDRS += embed/spaghettikart/nso-build.sh embed/spaghettikart/patches/spaghettikart.patch
+HDRS += embed/spaghettikart/patches/libultraship.patch
 
 ifeq ($(OS),Windows_NT)
 WINCC := $(CC)
@@ -91,7 +94,8 @@ nso-norumble.so: src/norumble.c
 # In-process modules: SMB Vanilla's compatibility module (embed/smb), Mega Man 3
 # (repos/nes/mm3-recomp), SMW, Star Fox SNES recomp, sm64ex, and AeroGauge
 # (repos/n64/aerogauge-recomp, which carries its NSO adapter), and Star Fox 64
-# (Starship, embed/starship).
+# (Starship, embed/starship). Mario Kart 64 (embed/spaghettikart) is built only by its
+# nso-build.sh (PC Ports tab), which patches a clean pinned source first.
 embed:
 	$(MAKE) -C embed/smb
 	$(MAKE) -C embed/mm3

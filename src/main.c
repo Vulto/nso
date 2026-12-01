@@ -6787,6 +6787,47 @@ static void PortGet_MoveOld(void)
     }
 }
 
+/* Copy the folder tree from -> to (made here); top-level files for which skip() is true stay out. */
+static bool CopyTree(const char *from, const char *to, bool top, bool (*skip)(const char *name))
+{
+    if (MakeDirectory(to) != 0 && !DirectoryExists(to)) return false;
+    FilePathList list = LoadDirectoryFiles(from);
+    bool ok = true;
+    for (unsigned int i = 0; ok && i < list.count; i++) {
+        const char *name = GetFileName(list.paths[i]);
+        char dst[2400];
+        if (top && skip && skip(name)) continue;
+        if (snprintf(dst, sizeof(dst), "%s/%s", to, name) >= (int)sizeof(dst)) { ok = false; break; }
+        if (DirectoryExists(list.paths[i])) ok = CopyTree(list.paths[i], dst, false, skip);
+        else ok = Ss_CopyFile(list.paths[i], dst) == 0;
+    }
+    UnloadDirectoryFiles(list);
+    return ok;
+}
+
+/* Left out of the Mario Kart 64 copy: the dev binary's own asset archive (the port builds its own,
+ * and SpaghettiKart would pick a copy in its save folder first), logs and its menu-pipe files. */
+static bool Mk64SkipCopy(const char *name)
+{
+    return strcmp(GetFileExtension(name) ? GetFileExtension(name) : "", ".o2r") == 0
+        || strcmp(name, "logs") == 0 || strncmp(name, "nso-menu-", 9) == 0;
+}
+
+/* Mario Kart 64 was the SpaghettiKart binary built from repos/n64/spaghettikart, saving in
+ * saves/n64/mk64; the port (portget.h) saves in saves/n64/spaghettikart. At startup a copy of the
+ * old saves and settings goes there once (the old folder stays), through a temp folder so a
+ * failed copy leaves no half-done save folder (the next start copies over the temp folder again). */
+static void Mk64_CopyOldSaves(void)
+{
+    char from[2112], to[2112], tmp[2200];
+    snprintf(from, sizeof(from), "%s", GetDataPath("saves/n64/mk64"));
+    snprintf(to, sizeof(to), "%s", GetDataPath("saves/n64/spaghettikart"));
+    if (!DirectoryExists(from) || DirectoryExists(to) || FileExists(to)) return;
+    snprintf(tmp, sizeof(tmp), "%s.copying", to);
+    if (!CopyTree(from, tmp, true, Mk64SkipCopy) || rename(tmp, to) != 0)
+        fprintf(stderr, "NSO: could not copy %s to %s\n", from, to);
+}
+
 /* A port just got ready: its card was left out of the shown grid by "Hide unplayable" (on by
  * default) when the grid was listed, so list the shown system again, like Select games does. */
 static void PortGet_Relist(const PortAsset *a)
@@ -9476,6 +9517,7 @@ int main(int argc, char **argv) {
     NsoEnsureConfigDir();
     NsoEnsureShaderFile();
     PortGet_MoveOld();   /* ports/<id> -> ports/<System>/<id> */
+    Mk64_CopyOldSaves();   /* saves/n64/mk64 -> saves/n64/spaghettikart (a copy) */
     /* CRT Geometry for the games NSO draws itself (embedded, rewind): built once here, so no hitch later */
     if (!CrtGeom_Load(GetDataPath("shaders/crtgeom.glsl"))) fprintf(stderr, "NSO: CRT Geometry shader unavailable\n");
 
@@ -10323,7 +10365,7 @@ int main(int argc, char **argv) {
             DrawEnterTransition();
         } else if (currentState == EMBED) {
             const char *const text[EMBED_TXT_COUNT] = { T(S_EMB_CONTINUE), T(S_EMB_LOAD), T(S_EMB_SAVE),
-                T(S_EMB_RESTART), T(S_EMB_CRT), T(S_EMB_PORTSET), T(S_EMB_QUIT), T(S_EMB_SLOT), T(S_EMB_NODATA), T(S_EMB_DATE),
+                T(S_EMB_RESTART), T(S_EMB_CRT), T(Embed_PortsetTitle()), T(S_EMB_QUIT), T(S_EMB_SLOT), T(S_EMB_NODATA), T(S_EMB_DATE),
                 T(S_EMB_LOADING),
                 T(S_CRT_GAMMA), T(S_CRT_MGAMMA), T(S_CRT_OVERSCAN), T(S_CRT_SAT), T(S_CRT_CURV), T(S_CRT_DIST),
                 T(S_CRT_ANGLE), T(S_CRT_ASPECT), T(S_CRT_CORNER), T(S_CRT_CSMOOTH), T(S_CRT_HALATION),

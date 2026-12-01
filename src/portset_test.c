@@ -1,4 +1,4 @@
-/* portset_test.c - Starship settings table, visibility, FPS values, dependencies. */
+/* portset_test.c - Starship and SpaghettiKart settings tables, visibility, FPS values, dependencies. */
 #define _DEFAULT_SOURCE
 #define LANG_IMPLEMENTATION
 #include "lang.h"
@@ -63,7 +63,7 @@ int main(void)
     CHECK(!Portset_TableForPath("ports/N64/sm64"));
     CHECK(!Portset_TableForPath(NULL));
 
-    /* Only Starship has a table; every row is well formed. */
+    /* Starship's table: every row is well formed. */
     int groups = 0, resets = 0, restarts = 0, fps = 0;
     for (int i = 0; i < t->nitems; i++) {
         const PortsetItem *it = &t->items[i];
@@ -156,6 +156,54 @@ int main(void)
     char val[64];
     Portset_ValueText(&t->items[i_fps], val, (int)sizeof(val), geti, getf, LANG_EN);
     CHECK(strcmp(val, "Original") == 0);
+
+    /* SpaghettiKart: picked by its save folder, its own title; the same groups but Restoration. */
+    const PortsetTable *k = Portset_TableForPath("saves/n64/spaghettikart");
+    CHECK(k && strcmp(k->id, "spaghettikart") == 0 && k->title == S_EMB_PORTSET_SK);
+    CHECK(Portset_TableForPath("ports/N64/spaghettikart") == k);
+    CHECK(strcmp(nso_strings[LANG_EN][k->title], "SpaghettiKart settings") == 0);
+    int kgroups = 0, kresets = 0, krestarts = 0, kfps = -1, kcc = -1, kccval = -1, kfar = -1, kcull = -1;
+    for (int i = 0; i < k->nitems; i++) {
+        const PortsetItem *it = &k->items[i];
+        CHECK(it->label >= 0 && it->label < S_COUNT);
+        CHECK(nso_strings[LANG_EN][it->label] && nso_strings[LANG_PT][it->label]);
+        if (it->type == PORTSET_GROUP) { kgroups++; CHECK(!it->cvar); CHECK(it->label != S_PORTSET_RESTO); continue; }
+        if (it->type == PORTSET_RESET) { kresets++; continue; }
+        if (it->type != PORTSET_ASPECT) CHECK(it->cvar && it->cvar[0]);
+        if (it->restart) krestarts++;
+        for (int c = 0; it->elabels && c < it->nchoice; c++)
+            CHECK(nso_strings[LANG_EN][it->elabels[c]] && nso_strings[LANG_PT][it->elabels[c]]);
+        if (!it->cvar) continue;
+        /* not audio, controls, window / renderer / vsync or debug windows */
+        CHECK(strstr(it->cvar, "Volume") == NULL && strcmp(it->cvar, "gVsyncEnabled") != 0);
+        CHECK(strcmp(it->cvar, "gMatchRefreshRate") != 0 && strcmp(it->cvar, "gSdlWindowedFullscreen") != 0);
+        CHECK(strncmp(it->cvar, "gSettings.", 10) != 0 && strcmp(it->cvar, "gConsoleEnabled") != 0);
+        if (strcmp(it->cvar, "gInterpolationFPS") == 0) kfps = i;
+        if (strcmp(it->cvar, "gEnableCustomCC") == 0) kcc = i;
+        if (strcmp(it->cvar, "gCustomCC") == 0) kccval = i;
+        if (strcmp(it->cvar, "gFarFrustrum") == 0) kfar = i;
+        if (strcmp(it->cvar, "gNoCulling") == 0) kcull = i;
+    }
+    CHECK(kgroups == 6 && kresets == 1 && krestarts == 1);   /* texture filter */
+    CHECK(kfps >= 0 && kcc >= 0 && kccval >= 0 && kfar >= 0 && kcull >= 0);
+    /* FPS: Original is SpaghettiKart's 30; a step up is 60 */
+    nstore = 0;
+    CHECK(k->items[kfps].nchoice == 7 && k->items[kfps].evals[0] == 30 && k->items[kfps].evals[6] == 360);
+    Portset_ValueText(&k->items[kfps], val, (int)sizeof(val), geti, getf, LANG_EN);
+    CHECK(strcmp(val, "Original") == 0);
+    CHECK(Portset_Step(&k->items[kfps], 1, geti, getf, seti, setf));
+    CHECK(geti("gInterpolationFPS", 0) == 60);
+    CHECK(!Portset_Step(&k->items[kfps], -1, geti, getf, seti, setf) || geti("gInterpolationFPS", 0) == 30);
+    /* the CC value only with Custom CC, the draw distance only without culling */
+    CHECK(!Portset_Visible(k, kccval, geti, getf) && !Portset_Visible(k, kfar, geti, getf));
+    seti("gEnableCustomCC", 1);
+    seti("gNoCulling", 1);
+    CHECK(Portset_Visible(k, kccval, geti, getf) && Portset_Visible(k, kfar, geti, getf));
+    Portset_ValueText(&k->items[kccval], val, (int)sizeof(val), geti, getf, LANG_EN);
+    CHECK(strcmp(val, "150") == 0);
+    Portset_ResetAll(k, seti, setf);
+    CHECK(geti("gInterpolationFPS", 0) == 30 && geti("gDisableLod", 0) == 1 && geti("gNumTrains", 0) == 2);
+    CHECK(geti("gShowSpaghettiVersion", 0) == 1 && geti("gEnableCustomCC", 1) == 0);
 
     /* (void) to keep unused-variable checks quiet if a CHECK is compiled out */
     (void)i_rapid;

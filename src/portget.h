@@ -6,11 +6,11 @@
  * module for it (`file` in `dir`), a separate asset of each NSO release
  * ("nso-compat-<id>-linux-x86_64.tar.gz", `make port-assets`). The module runs the official
  * binary. The user's own ROM is found by its SHA-1 under roms/<System>/ and only read, never copied.
- * A "build" port (build = 1: SM64, Star Fox 64) has no official binary: getting it ready downloads
- * the port's official source at a pinned commit (gameUrl / gameSha256), checks the tools it needs,
- * builds it with NSO's own module sources and recipe (built into nso, portsrc.h) against the user's
- * ROM, keeps only what the game needs (file and gameBin, plus e.g. Star Fox 64's asset archives, in
- * dir) and deletes the source and the build.
+ * A "build" port (build = 1: SM64, Star Fox 64, Mario Kart 64) has no official binary: getting it
+ * ready downloads the port's official source at a pinned commit (gameUrl / gameSha256), checks the
+ * tools it needs, builds it with NSO's own module sources and recipe (built into nso, portsrc.h)
+ * against the user's ROM, keeps only what the game needs (file and gameBin, plus e.g. Star Fox 64's
+ * asset archives, in dir) and deletes the source and the build.
  * Pure C (file reads only); unit-tested in portget_test.c. */
 #ifndef NSO_PORTGET_H
 #define NSO_PORTGET_H
@@ -87,6 +87,14 @@ const PortAsset port_assets[] = {
       "libsf64game.so",
       "roms/N64", 12582912,
       "d8b1088520f7c5f81433292a9258c1184afa1457,09f0d105f476b00efa5303a3ebc42e60a7753b7a", 1, "saves/n64/starship" },
+    /* Mario Kart 64: SpaghettiKart (HarbourMasters) at ce0f935 with libultraship and Torch at its pins,
+     * built here with embed/spaghettikart (libspaghettikartmod.so, NSO's module, and libmk64game.so,
+     * the game) plus mk64.o2r made from the user's ROM and spaghetti.o2r; the US cart, .z64 */
+    { "repos/n64/spaghettikart", "spaghettikart", "ports/N64/spaghettikart", "libspaghettikartmod.so",
+      "https://github.com/HarbourMasters/SpaghettiKart/archive/ce0f9358f0505bbdeb76b1aff7a25556cda3fdef.tar.gz",
+      "37a7dc10184d6d02928abc2505b64f6a4f468dc82fa7915ef46d087f9e0d8358",
+      "libmk64game.so",
+      "roms/N64", 12582912, "579c48e211ae952530ffc8738709f078d5dd215e", 1, "saves/n64/spaghettikart" },
 };
 const int port_asset_count = (int)(sizeof(port_assets) / sizeof(port_assets[0]));
 
