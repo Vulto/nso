@@ -8,7 +8,7 @@
 #   libstarshipmod.so libultraship, the port glue and starshipmod.cpp
 #
 #   make          configure + build the port (build-nso), then both libraries
-#   make install  both libraries into ports/starship (NSO's install folder for
+#   make install  both libraries into ports/N64/starship (NSO's install folder for
 #                 the port, the Star Fox 64 card), for a dev tree; sf64.o2r and
 #                 starship.o2r stay in the save folder (n64.starship_dir)
 #   make clean
@@ -65,9 +65,9 @@ $(B)/libstarshipmod.so: $(B)/starshipmod.o $(PORT_O) $(B)/libsf64game.so
 	    -Wl,-Bsymbolic -Wl,-z,nodelete -Wl,--build-id=sha1 -pthread $(LIBS) -lGL -lX11 -lz
 
 install: all
-	mkdir -p ../../ports/starship
-	/bin/cp -f $(B)/libsf64game.so ../../ports/starship/libsf64game.so
-	/bin/cp -f $(B)/libstarshipmod.so ../../ports/starship/libstarshipmod.so
+	mkdir -p ../../ports/N64/starship
+	/bin/cp -f $(B)/libsf64game.so ../../ports/N64/starship/libsf64game.so
+	/bin/cp -f $(B)/libstarshipmod.so ../../ports/N64/starship/libstarshipmod.so
 
 clean:
 	rm -rf $(B)

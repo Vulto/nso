@@ -5,7 +5,7 @@
 # sm64mod.c / sm64glue.c in place of src/pc/pc_main.c and the SDL backends.
 #
 #   make          port objects, then build/libsm64mod.so
-#   make install  both libraries into ports/sm64 (NSO's install folder for the port), for a dev tree
+#   make install  both libraries into ports/N64/sm64 (NSO's install folder for the port), for a dev tree
 #   make clean
 #
 # The port's Makefile extracts the assets from your own ROM into the port's
@@ -66,9 +66,9 @@ $(B)/libsm64mod.so: $(B)/sm64mod.o $(addprefix $(PB)/,$(PC_MOD)) $(B)/libsm64gam
 	    -Wl,--no-undefined -Wl,-Bsymbolic -Wl,--build-id=sha1 $(WRAP:%=-Wl,--wrap=%) -lGL -lX11 -lz $(shell sdl2-config --libs) -lm
 
 install: all
-	mkdir -p ../../ports/sm64
-	cp -f $(B)/libsm64game.so ../../ports/sm64/libsm64game.so
-	cp -f $(B)/libsm64mod.so ../../ports/sm64/libsm64mod.so
+	mkdir -p ../../ports/N64/sm64
+	cp -f $(B)/libsm64game.so ../../ports/N64/sm64/libsm64game.so
+	cp -f $(B)/libsm64mod.so ../../ports/N64/sm64/libsm64mod.so
 
 clean:
 	rm -rf $(B)

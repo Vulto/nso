@@ -113,7 +113,7 @@ bool ModInit(const NsomodConfig* cfg) {
     if (!M.hostDpy || !M.hostCtx || !M.hostDraw) return false;
     setenv("SHIP_HOME", cfg->data_path, 1);
     {   /* sf64.o2r and starship.o2r: the save folder first, else the module's own folder
-         * (ports/starship, where the Ports tab build puts them; patches/starship.patch) */
+         * (ports/N64/starship, where the Ports tab build puts them; patches/starship.patch) */
         Dl_info di;
         std::string app = cfg->data_path;
         if (dladdr(reinterpret_cast<const void*>(&ModFrame), &di) && di.dli_fname && strchr(di.dli_fname, '/'))

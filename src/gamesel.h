@@ -111,7 +111,7 @@ const GamePipeline gs_pipelines[] = {
     { "nes", "Super Mario Bros", "smb",
       "https://codeberg.org/dannysp/SMB-Vanilla.git", "repos/nes/smbvanilla", "43777eb",
       "make -C embed/smb install",
-      "ports/smb/libnsosmb.so", "nes.smb_rom", "$ROM", NULL },
+      "ports/NES/smb/libnsosmb.so", "nes.smb_rom", "$ROM", NULL },
     { "snes", "Super Mario World", "smw",
       "https://github.com/snesrev/smw.git", "repos/snes/smw", NULL,
       "{ [ -f repos/snes/smw/smw.sfc ] || cp \"$ROM\" repos/snes/smw/smw.sfc; }"
@@ -122,7 +122,7 @@ const GamePipeline gs_pipelines[] = {
       "https://github.com/sm64pc/sm64ex.git", "repos/n64/sm64ex", "d7ca2c0",
       "{ [ -e repos/n64/sm64ex/baserom.us.z64 ] || ln -sf \"$ROM\" repos/n64/sm64ex/baserom.us.z64; }"
       " && make -C embed/sm64 install",
-      "ports/sm64/libsm64mod.so", "n64.sm64_dir", "saves/n64/sm64ex", NULL },
+      "ports/N64/sm64/libsm64mod.so", "n64.sm64_dir", "saves/n64/sm64ex", NULL },
     /* N64Recomp port, spawned from its tree (assets/ and recompcontrollerdb.txt
      * are read from the working directory). The US 1.1 ROM goes, in .z64 order,
      * where the launcher's APP_FOLDER_PATH (GameEntry.appDir) points: the port

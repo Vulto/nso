@@ -22,7 +22,7 @@
 typedef struct {
     const char *repoDir;   /* nso_repos[].dir of the port (the Ports tab row) */
     const char *id;        /* asset name part */
-    const char *dir;       /* NSO-relative install dir */
+    const char *dir;       /* NSO-relative install dir: ports/<System>/<id>, System as in roms/ */
     const char *file;      /* NSO's compatibility module in dir (= GameEntry dir/binary) */
     const char *gameUrl;   /* the official release tarball, from the port's own project */
     const char *gameSha256;/* lowercase hex of that tarball */
@@ -65,14 +65,14 @@ bool PortGet_FindRom(const PortAsset *a, const char *root, char *dst, size_t n);
 const PortAsset port_assets[] = {
     /* SMB Vanilla 0.1.0 (Danny Spencer), run by embed/smb's libnsosmb.so (SMB1 only); the
      * No-Intro "Super Mario Bros. (World)" dump with its header */
-    { "repos/nes/smbvanilla", "smb", "ports/smb", "libnsosmb.so",
+    { "repos/nes/smbvanilla", "smb", "ports/NES/smb", "libnsosmb.so",
       "https://codeberg.org/dannysp/SMB-Vanilla/releases/download/v0.1.0/smb-vanilla-linux-x64_0.1.0.tar.gz",
       "f049617a31d111c24c25e6012e018f50445d57b4518411d2142ab5ee4ca5a6ef",
       "smb-vanilla-linux-x64_0.1.0/smbvanilla",
       "roms/NES", 40976, "ea343f4e445a9050d4b4fbac2c77d0693b1d0922", 0, NULL },
     /* Super Mario 64: sm64ex (sm64pc) at d7ca2c0, built here with embed/sm64 (libsm64mod.so, NSO's
      * module, and libsm64game.so, the game with its assets from the user's ROM); the US cart, .z64 */
-    { "repos/n64/sm64ex", "sm64", "ports/sm64", "libsm64mod.so",
+    { "repos/n64/sm64ex", "sm64", "ports/N64/sm64", "libsm64mod.so",
       "https://github.com/sm64pc/sm64ex/archive/d7ca2c04364a6dd0dac58b47151e04e26887e6f0.tar.gz",
       "a69ccba2db0f590a9a3349828f9e6461c16bb1e83797abaa558835292ba0d35d",
       "libsm64game.so",
@@ -81,7 +81,7 @@ const PortAsset port_assets[] = {
      * with embed/starship (libstarshipmod.so, NSO's module, and libsf64game.so, the game) plus
      * sf64.o2r made from the user's ROM and starship.o2r; the US cart, 1.0 or 1.1 (what Starship
      * supports), .z64 */
-    { "repos/n64/starship-src", "starship", "ports/starship", "libstarshipmod.so",
+    { "repos/n64/starship-src", "starship", "ports/N64/starship", "libstarshipmod.so",
       "https://github.com/HarbourMasters/Starship/archive/3322643f0bbf80d2f8f7e1c0d2c4c578515f6c90.tar.gz",
       "c6772a88fff722d4703b073cc07fdda82f7a3f1ce75730cf0a1bf09a0944c264",
       "libsf64game.so",

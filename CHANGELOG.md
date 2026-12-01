@@ -4,6 +4,16 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Ports by system.** PC ports live in `ports/<System>/<port>/`, with the
+  same system folder names as `roms/` (`ports/NES/smb`, `ports/N64/sm64`,
+  `ports/N64/starship`). At startup NSO moves an install from the old
+  `ports/<port>/` to its new folder (nothing is built or downloaded
+  again). Dev trees: the embed/ `make install` targets use the new
+  folders. NSO's runtime writes nothing under `embed/` (the SMB port's
+  work folder is `ports/NES/smb/run`); an empty `embed/smb/build` in a
+  user folder was left by an older build, from before SMB moved to
+  `ports/`.
+
 - **Star Fox 64 lag.** The module drew every game frame twice (Starship's
   60 fps frame interpolation, each with a GPU readback) while NSO shows
   the game's 30 fps; it now asks Starship for one picture per frame

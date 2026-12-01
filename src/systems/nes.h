@@ -39,10 +39,10 @@ PlatformEntry nes_platform = {
 
 GameEntry nes_games[] = {
     {   /* SMB Vanilla's official release inside NSO's window, run by NSO's embed/smb compatibility
-         * module; both downloaded into ports/smb by the PC Ports tab (portget.h) */
+         * module; both downloaded into ports/NES/smb by the PC Ports tab (portget.h) */
         .title = "Super Mario Bros",
         .boxartPath = "assets/images/systems/nes/smb.png",
-        .dir = "ports/smb",
+        .dir = "ports/NES/smb",
         .binary = "libnsosmb.so",
         .orient = SLOT_ORIENT_INHERIT,
         .stateDir = "saves/nes/smb",

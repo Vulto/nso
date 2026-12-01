@@ -6766,6 +6766,27 @@ static void PortGet_Start(const PortAsset *a)
 #endif
 }
 
+/* Ports used to sit in ports/<id>; they are in ports/<System>/<id> now (portget.h). At startup an
+ * older install moves to its new folder (a rename: nothing to get ready again), unless that folder
+ * already exists. */
+static void PortGet_MoveOld(void)
+{
+    for (int i = 0; i < port_asset_count; i++) {
+        const char *id = strrchr(port_assets[i].dir, '/');
+        char oldRel[512], from[2112], to[2112], sys[2112];
+        if (!id || strncmp(port_assets[i].dir, "ports/", 6) != 0) continue;
+        snprintf(oldRel, sizeof(oldRel), "ports%s", id);
+        if (strcmp(oldRel, port_assets[i].dir) == 0) continue;
+        snprintf(from, sizeof(from), "%s", GetDataPath(oldRel));
+        snprintf(to, sizeof(to), "%s", GetDataPath(port_assets[i].dir));
+        if (!DirectoryExists(from) || DirectoryExists(to) || FileExists(to)) continue;
+        snprintf(sys, sizeof(sys), "%s", to);
+        char *slash = strrchr(sys, '/');
+        if (slash) { *slash = '\0'; EnsureDirectoryTree(sys); }
+        if (rename(from, to) != 0) fprintf(stderr, "NSO: could not move %s to %s\n", from, to);
+    }
+}
+
 /* A port just got ready: its card was left out of the shown grid by "Hide unplayable" (on by
  * default) when the grid was listed, so list the shown system again, like Select games does. */
 static void PortGet_Relist(const PortAsset *a)
@@ -9454,6 +9475,7 @@ int main(int argc, char **argv) {
     }
     NsoEnsureConfigDir();
     NsoEnsureShaderFile();
+    PortGet_MoveOld();   /* ports/<id> -> ports/<System>/<id> */
     /* CRT Geometry for the games NSO draws itself (embedded, rewind): built once here, so no hitch later */
     if (!CrtGeom_Load(GetDataPath("shaders/crtgeom.glsl"))) fprintf(stderr, "NSO: CRT Geometry shader unavailable\n");
 

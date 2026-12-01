@@ -3,7 +3,7 @@
 # compiled in or shipped). NSO downloads that release itself (src/portget.h).
 #
 #   make          build/libnsosmb.so
-#   make install  copy it into ports/smb (NSO's install folder for the port), for a dev tree
+#   make install  copy it into ports/NES/smb (NSO's install folder for the port), for a dev tree
 #   make clean
 CC ?= cc
 B  := build
@@ -19,8 +19,8 @@ $(B)/libnsosmb.so: smbcompat.c ../nsomod.h | $(B)
 	$(CC) $(CFLAGS_SMB) -shared -s -o $@ smbcompat.c -ldl
 
 install: $(B)/libnsosmb.so
-	mkdir -p ../../ports/smb
-	cp -f $(B)/libnsosmb.so ../../ports/smb/libnsosmb.so
+	mkdir -p ../../ports/NES/smb
+	cp -f $(B)/libnsosmb.so ../../ports/NES/smb/libnsosmb.so
 
 clean:
 	rm -rf $(B)

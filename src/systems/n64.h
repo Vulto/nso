@@ -25,7 +25,7 @@ GameEntry n64_games[] = {
     {   /* sm64ex inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/sm64 install` */
         .title = "Super Mario 64",
         .boxartPath = "assets/images/systems/n64/sm64.png",
-        .dir = "ports/sm64",
+        .dir = "ports/N64/sm64",
         .binary = "libsm64mod.so",
         .stateDir = "saves/n64/sm64",
         .orient = SLOT_ORIENT_INHERIT,
@@ -73,11 +73,11 @@ GameEntry n64_games[] = {
     {
         .title = "Star Fox 64",
         .boxartPath = "assets/images/systems/n64/starfox.png",
-        .dir = "ports/starship",   /* Starship inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/starship install` */
+        .dir = "ports/N64/starship",   /* Starship inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/starship install` */
         .binary = "libstarshipmod.so",
         .stateDir = "saves/n64/starship",
         .orient = SLOT_ORIENT_INHERIT,
-        .embedRomKey = "n64.starship_dir",   /* config and saves (sf64.o2r / starship.o2r here win over ports/starship's) */
+        .embedRomKey = "n64.starship_dir",   /* config and saves (sf64.o2r / starship.o2r here win over ports/N64/starship's) */
     },
     {
         .title = "1080 Snowboarding (Japan, USA) (En,Ja)",

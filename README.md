@@ -96,7 +96,7 @@ Ports, Emulated, Statistics (Y cycles them).
 it ready: in the background NSO downloads the official SMB Vanilla 0.1.0 Linux
 release from its own project (codeberg.org/dannysp/SMB-Vanilla; checked by
 sha256, unpacked unchanged) and NSO's small compatibility module for it (from
-the NSO release), both into `ports/smb/`; nothing to install by hand. NSO never
+the NSO release), both into `ports/NES/smb/`; nothing to install by hand. NSO never
 ships the port itself. The release needs SDL3 on the system (`libsdl3-0` /
 `SDL3` / `sdl3`), as its own README says. In the game's info menu (X) the row
 **Play as: ‹ PC port / Emulated ›** switches between the port and Mednafen;
@@ -117,9 +117,9 @@ names any that are missing; then it downloads sm64ex's official source at a
 pinned commit from its own project (github.com/sm64pc/sm64ex, sha256 checked),
 builds it together with NSO's own module (its source is inside `nso`) and the
 assets from your ROM, keeps only `libsm64mod.so` and `libsm64game.so` in
-`ports/sm64/`, and deletes the source and the build. A few minutes; the state
+`ports/N64/sm64/`, and deletes the source and the build. A few minutes; the state
 line reads "Getting ready..." meanwhile. If the build fails, the line says so
-and `ports/sm64/build.log` is kept. Saves go to `saves/n64/sm64ex/`. In game:
+and `ports/N64/sm64/build.log` is kept. Saves go to `saves/n64/sm64ex/`. In game:
 the Suspend Menu (Home), suspend points, and the rewind / fast-forward screen
 (tap ZR; Star rewinds, ZR fast-forwards, B closes).
 
@@ -137,9 +137,9 @@ fetches its other libraries itself with git), applies NSO's small patches,
 builds it with NSO's own module (its source is inside `nso`), makes the game's
 asset archive `sf64.o2r` from your ROM with Starship's own extractor (no
 dialog), keeps only `libstarshipmod.so`, `libsf64game.so`, `sf64.o2r` and
-`starship.o2r` in `ports/starship/`, and deletes the source and the build.
+`starship.o2r` in `ports/N64/starship/`, and deletes the source and the build.
 Longer than SM64 (a big C++ build); the state line reads "Getting ready..."
-meanwhile, and a failed build keeps `ports/starship/build.log`. Saves and
+meanwhile, and a failed build keeps `ports/N64/starship/build.log`. Saves and
 Starship's settings go to `saves/n64/starship/`. In game: the Suspend Menu
 (Home), suspend points, CRT Geometry, and the rewind / fast-forward screen
 (tap ZR; Star rewinds, ZR fast-forwards, B closes).

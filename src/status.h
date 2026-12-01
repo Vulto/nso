@@ -37,7 +37,7 @@ typedef struct { const char *dir; StatusType type; } StatusDir;
  * friends). */
 static const StatusDir status_dirs[] = {
     { "embed/smb", ST_NATIVE },
-    { "ports/smb", ST_NATIVE },
+    { "ports/NES/smb", ST_NATIVE },
     { "repos/nes/openmadoola", ST_NATIVE },
     { "repos/nes/opendana", ST_NATIVE },
     { "embed/mm3", ST_RECOMP },
@@ -46,12 +46,12 @@ static const StatusDir status_dirs[] = {
     { "repos/snes/sm", ST_NATIVE },
     { "embed/starfox", ST_RECOMP },
     { "embed/sm64", ST_NATIVE },
-    { "ports/sm64", ST_NATIVE },
+    { "ports/N64/sm64", ST_NATIVE },
     { "repos/n64/soh-src", ST_NATIVE },
     { "repos/n64/2s2h-src/build-cmake/mm", ST_NATIVE },
     { "repos/n64/perfect_dark-src", ST_NATIVE },
     { "repos/n64/BattleShip/build-us", ST_NATIVE },
-    { "ports/starship", ST_NATIVE },
+    { "ports/N64/starship", ST_NATIVE },
     { "repos/n64/starship", ST_NATIVE },
     { "repos/n64/starship-src/build-cmake", ST_NATIVE },
     { "repos/n64/mk64", ST_NATIVE },

@@ -7,7 +7,7 @@ by Danny Spencer) inside NSO's window. NSO never ships SMB Vanilla, in source or
 compiled form: when the user gets the port ready (PC Ports tab, A, or
 "Play as: PC port"), NSO downloads that release from Codeberg (sha256
 `f049617a31d111c24c25e6012e018f50445d57b4518411d2142ab5ee4ca5a6ef`), unpacks it
-unchanged into `ports/smb/`, and downloads this module next to it
+unchanged into `ports/NES/smb/`, and downloads this module next to it
 (`src/portget.h`). The release needs SDL3 on the system.
 
 ## How it works
@@ -15,7 +15,7 @@ unchanged into `ports/smb/`, and downloads this module next to it
 One file, two roles:
 
 - **In NSO** it is a nsomod module (`embed/nsomod.h`). `init()` writes
-  `ports/smb/run/smbvanilla.ini` (software renderer, scale 1, NSO's sample rate,
+  `ports/NES/smb/run/smbvanilla.ini` (software renderer, scale 1, NSO's sample rate,
   fixed keys) and starts `smbvanilla <the user's ROM>` with this file in
   `LD_PRELOAD`, SDL's dummy video and audio drivers, and a shared memory block.
 - **In smbvanilla** it replaces the SDL3 calls of the game's software path:
@@ -43,7 +43,7 @@ may name it, if it is that file: `nes.smb_rom=...`.
 ## Build and release asset
 
     make -C embed/smb            # build/libnsosmb.so (SDL3 headers needed to build)
-    make -C embed/smb install    # copy it into ports/smb (dev tree)
+    make -C embed/smb install    # copy it into ports/NES/smb (dev tree)
     make port-assets             # dist/ports/nso-compat-smb-linux-x86_64.tar.gz (+ .sha256)
 
 Attach the asset to the NSO release vX.Y.Z; NSO fetches it from
