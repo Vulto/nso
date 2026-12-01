@@ -69,6 +69,8 @@ constexpr size_t kAudioCap = 32768;
 
 struct Mod {
     std::array<uint8_t, kW * kH * 3> rgb{};
+    std::deque<std::array<uint8_t, kW * kH * 3>> pics;   /* interpolated presents of one logic frame */
+
     std::deque<std::array<int16_t, 2>> audio;
     std::mutex audioMutex;
     double audioPos = 0.0;
@@ -127,10 +129,10 @@ bool ModInit(const NsomodConfig* cfg) {
     setenv("NSO_EMBED_MODE", "1", 1);
     setenv("SDL_AUDIODRIVER", "dummy", 1);   /* NSO plays the captured samples */
     GameEngine::Create();
-    /* One picture per game frame: NSO shows the game at its own 30 fps (nsomod fps), so Starship's
-     * 60 fps frame interpolation drew every frame twice (with a GPU readback each) for a picture
-     * NSO never shows. 20 is Starship's "Original" setting. */
-    CVarSetInteger("gInterpolationFPS", 20);
+    /* 20 is Starship's "Original" (no interpolation). Keep a value already in the
+     * port's starship.cfg.json (the settings page can raise it); only default once. */
+    if (CVarGetInteger("gInterpolationFPS", -1) < 20)
+        CVarSetInteger("gInterpolationFPS", 20);
     M.win = SDL_GL_GetCurrentWindow();
     M.ctx = SDL_GL_GetCurrentContext();
     if (!M.win || !M.ctx) { HostRestore(); return false; }
@@ -144,13 +146,23 @@ bool ModInit(const NsomodConfig* cfg) {
     return true;
 }
 
+static bool gDidLogic = true;
+
 NsomodFrame ModFrame(const NsomodInput* in) {
     M.in = in ? *in : NsomodInput{};
+    gDidLogic = false;
     if (M.live) {
-        GameCurrent();
-        WindowIsRunning();
-        push_frame();
-        GameRelease();
+        if (M.pics.empty()) {
+            GameCurrent();
+            WindowIsRunning();
+            push_frame();   /* may capture several interpolated pictures into M.pics */
+            GameRelease();
+            gDidLogic = true;
+        }
+        if (!M.pics.empty()) {
+            M.rgb = M.pics.front();
+            M.pics.pop_front();
+        }
     }
     return { M.rgb.data(), kW, kH };
 }
@@ -714,19 +726,62 @@ const NsomodApi kApi = {
 extern "C" const NsomodApi* nsomod_get_api(void) { return &kApi; }
 extern "C" __attribute__((visibility("default"))) const NsomodSnapshot* nsomod_snapshot(void) { return &kSnap; }
 
+extern "C" int NsoSkipInterpolation = 0;
+
+static int CvarGetI(const char* name, int def) { return CVarGetInteger(name, def); }
+static float CvarGetF(const char* name, float def) { return CVarGetFloat(name, def); }
+static void CvarSetI(const char* name, int val) { CVarSetInteger(name, val); }
+static void CvarSetF(const char* name, float val) { CVarSetFloat(name, val); }
+static void CvarSaveFn(void) { CVarSave(); }
+static void CvarApply(const char* name)
+{
+    if (!name || !Ship::Context::GetInstance() || !Ship::Context::GetInstance()->GetWindow()) return;
+    auto wnd = Ship::Context::GetInstance()->GetWindow();
+    if (strcmp(name, "gMSAAValue") == 0)
+        wnd->SetMsaaLevel(CVarGetInteger("gMSAAValue", 1));
+    if (strcmp(name, "gInternalResolution") == 0)
+        wnd->SetResolutionMultiplier(CVarGetFloat("gInternalResolution", 1.0f));
+}
+static const NsomodCvar kCvar = {
+    NSOMOD_CVAR_VERSION, CvarGetI, CvarSetI, CvarGetF, CvarSetF, CvarSaveFn, CvarApply,
+};
+extern "C" __attribute__((visibility("default"))) const NsomodCvar* nsomod_cvar(void) { return &kCvar; }
+
+extern "C" __attribute__((visibility("default"))) double nsomod_present_fps(void)
+{
+    int v = CVarGetInteger("gInterpolationFPS", 20);
+    return v <= 30 ? 30.0 : double(v);
+}
+extern "C" __attribute__((visibility("default"))) bool nsomod_did_logic(void) { return gDidLogic; }
+extern "C" __attribute__((visibility("default"))) bool nsomod_will_logic(void) { return M.pics.empty(); }
+extern "C" __attribute__((visibility("default"))) void nsomod_skip_interp(bool on)
+{
+    NsoSkipInterpolation = on ? 1 : 0;
+    if (on) M.pics.clear();   /* leftover interpolated presents would delay logic frames */
+}
+
+
 /* libultraship hooks (weak references in the checked-out tree) */
-extern "C" void NsoLusCaptureFrame(const uint8_t* rgba, int width, int height) {
-    if (!rgba || width <= 0 || height <= 0) return;
+static void CaptureRgb(std::array<uint8_t, kW * kH * 3>& dst, const uint8_t* rgba, int width, int height)
+{
     for (int y = 0; y < kH; ++y) {
         const int sy = height - 1 - (y * height / kH);   /* GL rows go bottom-up */
         for (int x = 0; x < kW; ++x) {
             const size_t s = (size_t(sy) * width + size_t(x * width / kW)) * 4;
             const size_t t = (size_t(y) * kW + x) * 3;
-            M.rgb[t] = rgba[s];
-            M.rgb[t + 1] = rgba[s + 1];
-            M.rgb[t + 2] = rgba[s + 2];
+            dst[t] = rgba[s];
+            dst[t + 1] = rgba[s + 1];
+            dst[t + 2] = rgba[s + 2];
         }
     }
+}
+
+extern "C" void NsoLusCaptureFrame(const uint8_t* rgba, int width, int height) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    std::array<uint8_t, kW * kH * 3> pic{};
+    CaptureRgb(pic, rgba, width, height);
+    M.rgb = pic;
+    M.pics.push_back(pic);
 }
 
 extern "C" int NsoLusAudioBuffered(void) {

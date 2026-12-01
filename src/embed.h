@@ -28,7 +28,7 @@
 enum { EMBED_SCREEN_43 = 0, EMBED_SCREEN_PIXEL = 1, EMBED_SCREEN_CRT = 2 };
 typedef struct { bool pixel; bool scanlines; bool fill43; bool crtgeom; } EmbedScreen;   /* crtgeom: shaders/crtgeom.glsl */
 enum { EMBED_MENU_CONTINUE = 0, EMBED_MENU_LOAD, EMBED_MENU_SAVE, EMBED_MENU_RESTART, EMBED_MENU_CRT,
-       EMBED_MENU_QUIT, EMBED_MENU_COUNT };
+       EMBED_MENU_PORTSET, EMBED_MENU_QUIT, EMBED_MENU_COUNT };
 /* Embed_Draw texts: the items, then the slot label ("%d"), empty slot, date (strftime), loading, and the
  * CRT Geometry sub-screen's twelve slider labels (crtparams.h order) and its reset row. */
 enum { EMBED_TXT_SLOT = EMBED_MENU_COUNT, EMBED_TXT_NODATA, EMBED_TXT_DATE,
@@ -151,6 +151,8 @@ void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, f
 float Embed_MenuOpacity(void);
 /* The CRT Geometry sub-screen of the pause menu is open (main.c switches the info bar). */
 bool Embed_CrtOpen(void);
+/* The per-port settings sub-screen (below CRT Geometry; same legend). */
+bool Embed_PortSetOpen(void);
 void Embed_Stop(void);
 /* Full teardown: Embed_Stop plus discarding a keep_loaded module (switch game / quit NSO). */
 void Embed_Unload(void);
@@ -207,6 +209,8 @@ void Embed_FocusWindow(unsigned long window);
 #include "savestate.h"
 #include "sfx.h"
 #include "n64pad.h"
+#include "lang.h"
+#include "portset.h"
 
 bool Rewind_LiveFrame(Texture2D *tex, Rectangle *src);   /* rewind.h */
 void Rewind_LocalCtl(bool *paused, bool *rewind, bool *ff);
@@ -253,6 +257,7 @@ void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, f
 void Embed_DrawExternalResumeFrame(EmbedScreen screen) { (void)screen; }
 float Embed_MenuOpacity(void) { return 0.0f; }
 bool Embed_CrtOpen(void) { return false; }
+bool Embed_PortSetOpen(void) { return false; }
 void Embed_Stop(void) {}
 void Embed_Unload(void) {}
 bool Embed_IsActive(void) { return false; }
@@ -337,6 +342,14 @@ static struct {
     float crtT, crtRepT, crtHold;          /* its slide (0..1), the Left/Right repeat clock, the A hold (s) */
     int crtSel, crtRepDir;
     bool crtHoldDone;
+    const NsomodCvar *cvar;                /* optional: per-port settings (portset.h) */
+    nsomod_present_fps_fn presentFps;
+    nsomod_will_logic_fn willLogic;
+    nsomod_skip_interp_fn skipInterp;
+    bool portsetOpen, portsetWait;
+    float portsetT, portsetRepT, portsetHold;
+    int portsetSel, portsetScroll, portsetRepDir;
+    bool portsetHoldDone;
     signed char crtSteps[CRTP_COUNT];      /* the game's steps being edited (-1 = unset: inherits) */
     RenderTexture2D blurA, blurB;
     bool blurReady;
@@ -381,6 +394,20 @@ static void Embed_SnapBind(void)
     if (!sn) { free(embed.ring); embed.ring = NULL; }
     embed.snap = sn;
 }
+
+static void Embed_BindPort(void)
+{
+    nsomod_cvar_fn get = embed.so ? (nsomod_cvar_fn)dlsym(embed.so, NSOMOD_CVAR_ENTRY) : NULL;
+    const NsomodCvar *cv = get ? get() : NULL;
+    if (cv && (cv->version != NSOMOD_CVAR_VERSION || !cv->get_int || !cv->set_int
+               || !cv->get_float || !cv->set_float))
+        cv = NULL;
+    embed.cvar = cv;
+    embed.presentFps = embed.so ? (nsomod_present_fps_fn)dlsym(embed.so, NSOMOD_PRESENT_FPS_ENTRY) : NULL;
+    embed.willLogic = embed.so ? (nsomod_will_logic_fn)dlsym(embed.so, NSOMOD_WILL_LOGIC_ENTRY) : NULL;
+    embed.skipInterp = embed.so ? (nsomod_skip_interp_fn)dlsym(embed.so, NSOMOD_SKIP_INTERP_ENTRY) : NULL;
+}
+
 
 bool Embed_CanRewind(void) { return embed.active && !embed.external && embed.snap && embed.ring; }
 
@@ -439,6 +466,7 @@ bool Embed_Start(const char *modulePath, const char *dataPath, const char *state
     embed.api = get ? get() : NULL;
     embed.rumble = (nsomod_rumble_fn)dlsym(embed.so, NSOMOD_RUMBLE_ENTRY);
     Embed_SnapBind();
+    Embed_BindPort();
     snprintf(embed.data, sizeof(embed.data), "%s", dataPath);
     snprintf(embed.module, sizeof(embed.module), "%s", modulePath);
     embed.cfg = (NsomodConfig){ .data_path = embed.data, .sample_rate = EMBED_SAMPLE_RATE };
@@ -557,6 +585,8 @@ void Embed_Park(void)
     embed.menuT = 0.0f;
     embed.crtOpen = false;
     embed.crtT = 0.0f;
+    embed.portsetOpen = false;
+    embed.portsetT = 0.0f;
     embed.quitting = false;
     embed.externalResumeRequested = false;
     embed.externalRestartRequested = false;
@@ -737,6 +767,7 @@ static bool Embed_Reload(void)
     nsomod_get_api_fn get = embed.so ? (nsomod_get_api_fn)dlsym(embed.so, NSOMOD_ENTRY) : NULL;
     embed.rumble = embed.so ? (nsomod_rumble_fn)dlsym(embed.so, NSOMOD_RUMBLE_ENTRY) : NULL;
     Embed_SnapBind();
+    Embed_BindPort();
     const NsomodApi *api = get ? get() : NULL;
     if (!api || api->version != NSOMOD_API_VERSION || api->fb_w != embed.fbw
         || api->fb_h != embed.fbh || api->channels != embed.channels || !api->init) {
@@ -1378,6 +1409,8 @@ static void Embed_SetMenu(bool open)
     embed.menuSel = EMBED_MENU_CONTINUE;
     embed.crtOpen = false;
     embed.crtT = 0.0f;
+    embed.portsetOpen = false;
+    embed.portsetT = 0.0f;
     embed.slotsFocus = false;
     embed.blurReady = false;
     if (!embed.external || embed.externalSlots)
@@ -1389,6 +1422,7 @@ static void Embed_SetMenu(bool open)
 static bool Embed_MenuItemAvailable(int item)
 {
     if (item == EMBED_MENU_CRT) return crtSession.active;   /* CRT Geometry on for this game and adjustable */
+    if (item == EMBED_MENU_PORTSET) return embed.cvar && Portset_TableForPath(embed.data);
     return !embed.external || embed.externalSlots
         || (item != EMBED_MENU_LOAD && item != EMBED_MENU_SAVE);
 }
@@ -1526,6 +1560,176 @@ static void Embed_CrtInput(float dt, bool gp, bool end)
 
 bool Embed_CrtOpen(void) { return embed.active && embed.crtOpen; }
 
+static int Embed_PsGetI(const char *name, int def)
+{
+    return (embed.cvar && embed.cvar->get_int) ? embed.cvar->get_int(name, def) : def;
+}
+static float Embed_PsGetF(const char *name, float def)
+{
+    return (embed.cvar && embed.cvar->get_float) ? embed.cvar->get_float(name, def) : def;
+}
+static void Embed_PsSetI(const char *name, int val)
+{
+    if (!embed.cvar || !embed.cvar->set_int) return;
+    embed.cvar->set_int(name, val);
+    if (embed.cvar->apply) embed.cvar->apply(name);
+}
+static void Embed_PsSetF(const char *name, float val)
+{
+    if (!embed.cvar || !embed.cvar->set_float) return;
+    embed.cvar->set_float(name, val);
+    if (embed.cvar->apply) embed.cvar->apply(name);
+}
+static void Embed_PsSave(void)
+{
+    if (embed.cvar && embed.cvar->save) embed.cvar->save();
+}
+
+static int Embed_PortsetRows(int *out, int cap)
+{
+    const PortsetTable *t = Portset_TableForPath(embed.data);
+    int n = 0;
+    if (!t) return 0;
+    for (int i = 0; i < t->nitems && n < cap; i++)
+        if (Portset_Visible(t, i, Embed_PsGetI, Embed_PsGetF)) out[n++] = i;
+    return n;
+}
+
+static int Embed_PortsetVis(void)
+{
+    float k = (float)GetScreenHeight() / 1080.0f;
+    float pitch = roundf(62.0f * k), top = roundf(70.0f * k);
+    int v = (int)(((float)GetScreenHeight() - top - roundf(40.0f * k)) / pitch);
+    return v < 1 ? 1 : v;
+}
+
+static void Embed_PortsetFollow(void)
+{
+    int rows[128], n = Embed_PortsetRows(rows, 128), vis = Embed_PortsetVis(), pos = 0;
+    for (int i = 0; i < n; i++)
+        if (rows[i] == embed.portsetSel) { pos = i; break; }
+    if (embed.portsetScroll > pos) embed.portsetScroll = pos;
+    if (embed.portsetScroll < pos - vis + 1) embed.portsetScroll = pos - vis + 1;
+    if (embed.portsetScroll < 0) embed.portsetScroll = 0;
+}
+
+static int Embed_PortsetFirst(void)
+{
+    const PortsetTable *t = Portset_TableForPath(embed.data);
+    if (!t) return 0;
+    for (int i = 0; i < t->nitems; i++)
+        if (Portset_Visible(t, i, Embed_PsGetI, Embed_PsGetF) && Portset_Selectable(&t->items[i]))
+            return i;
+    return 0;
+}
+
+static int Embed_PortsetNext(int from, int dir)
+{
+    const PortsetTable *t = Portset_TableForPath(embed.data);
+    if (!t || t->nitems <= 0) return from;
+    int i = from;
+    for (int n = 0; n < t->nitems; n++) {
+        i = (i + dir + t->nitems) % t->nitems;
+        if (Portset_Visible(t, i, Embed_PsGetI, Embed_PsGetF) && Portset_Selectable(&t->items[i]))
+            return i;
+    }
+    return from;
+}
+
+static void Embed_PortsetClampSel(void)
+{
+    const PortsetTable *t = Portset_TableForPath(embed.data);
+    if (!t) return;
+    if (embed.portsetSel < 0 || embed.portsetSel >= t->nitems
+        || !Portset_Visible(t, embed.portsetSel, Embed_PsGetI, Embed_PsGetF)
+        || !Portset_Selectable(&t->items[embed.portsetSel]))
+        embed.portsetSel = Embed_PortsetFirst();
+    Embed_PortsetFollow();
+}
+
+static void Embed_PortsetOpenScreen(void)
+{
+    embed.portsetOpen = true;
+    embed.portsetWait = true;
+    embed.portsetSel = Embed_PortsetFirst();
+    embed.portsetScroll = 0;
+    embed.portsetRepDir = 0;
+    embed.portsetRepT = 0.0f;
+    embed.portsetHold = 0.0f;
+    embed.portsetHoldDone = true;
+    Embed_PortsetFollow();
+    Sfx_Play(SFX_CLICK);
+}
+
+static void Embed_PortsetLeave(void)
+{
+    Embed_PsSave();
+    embed.portsetOpen = false;
+}
+
+static void Embed_PortsetStep(int dir)
+{
+    const PortsetTable *t = Portset_TableForPath(embed.data);
+    if (!t || embed.portsetSel < 0 || embed.portsetSel >= t->nitems) return;
+    const PortsetItem *it = &t->items[embed.portsetSel];
+    if (!Portset_Step(it, dir, Embed_PsGetI, Embed_PsGetF, Embed_PsSetI, Embed_PsSetF)) return;
+    Embed_PsSave();
+    Embed_PortsetClampSel();
+    Sfx_Play(SFX_NAVIGATE);
+}
+
+static void Embed_PortsetInput(float dt, bool gp, bool end)
+{
+    const PortsetTable *t = Portset_TableForPath(embed.data);
+    if (!t) { Embed_PortsetLeave(); return; }
+    Embed_PortsetClampSel();
+    if (IsKeyPressed(KEY_B) || Nso_PadBackPressed(0) || end) { Embed_PortsetLeave(); return; }
+    if (IsKeyPressed(KEY_UP) || (gp && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_UP)) || embed.navY < 0) {
+        embed.portsetSel = Embed_PortsetNext(embed.portsetSel, -1);
+        Sfx_Play(SFX_NAVIGATE);
+        embed.portsetHold = 0.0f;
+        Embed_PortsetFollow();
+    }
+    if (IsKeyPressed(KEY_DOWN) || (gp && IsGamepadButtonPressed(0, GAMEPAD_BUTTON_LEFT_FACE_DOWN)) || embed.navY > 0) {
+        embed.portsetSel = Embed_PortsetNext(embed.portsetSel, 1);
+        Sfx_Play(SFX_NAVIGATE);
+        embed.portsetHold = 0.0f;
+        Embed_PortsetFollow();
+    }
+    float lx = gp ? GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_X) : 0.0f;
+    bool l = IsKeyDown(KEY_LEFT) || (gp && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_LEFT)) || lx < -NSO_PAD_DEADZONE;
+    bool r = IsKeyDown(KEY_RIGHT) || (gp && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) || lx > NSO_PAD_DEADZONE;
+    int dir = (r ? 1 : 0) - (l ? 1 : 0);
+    if (dir == 0) { embed.portsetWait = false; embed.portsetRepDir = 0; }
+    else if (!embed.portsetWait) {
+        if (dir != embed.portsetRepDir) {
+            embed.portsetRepDir = dir;
+            embed.portsetRepT = EMBED_CRT_REPEAT_DELAY;
+            Embed_PortsetStep(dir);
+        } else {
+            embed.portsetRepT -= dt;
+            while (embed.portsetRepT <= 0.0f) { Embed_PortsetStep(dir); embed.portsetRepT += EMBED_CRT_REPEAT_SEC; }
+        }
+    }
+    bool down = IsKeyDown(KEY_A) || (gp && IsGamepadButtonDown(0, NSO_BTN_A));
+    if (!down) { embed.portsetHold = 0.0f; embed.portsetHoldDone = false; }
+    else if (!embed.portsetHoldDone) {
+        embed.portsetHold += dt;
+        if (embed.portsetHold >= EMBED_CRT_HOLD_SEC) {
+            if (t->items[embed.portsetSel].type == PORTSET_RESET) Portset_ResetAll(t, Embed_PsSetI, Embed_PsSetF);
+            else Portset_ResetItem(&t->items[embed.portsetSel], Embed_PsSetI, Embed_PsSetF);
+            Embed_PsSave();
+            embed.portsetHoldDone = true;
+            embed.portsetHold = 0.0f;
+            Embed_PortsetClampSel();
+            Sfx_Play(SFX_CLICK);
+        }
+    }
+}
+
+bool Embed_PortSetOpen(void) { return embed.active && embed.portsetOpen; }
+
+
 bool Embed_Update(float dt)
 {
     if (!embed.active) return false;
@@ -1552,6 +1756,7 @@ bool Embed_Update(float dt)
 
     float st = dt / EMBED_MENU_ANIM_SEC;
     embed.crtT = embed.crtOpen ? fminf(1.0f, embed.crtT + st) : fmaxf(0.0f, embed.crtT - st);
+    embed.portsetT = embed.portsetOpen ? fminf(1.0f, embed.portsetT + st) : fmaxf(0.0f, embed.portsetT - st);
     if (embed.menuOpen) embed.menuT = fminf(1.0f, embed.menuT + st);
     else if (embed.menuT > 0.0f) {   /* exit animation: still paused */
         embed.menuT = fmaxf(0.0f, embed.menuT - st);
@@ -1589,6 +1794,7 @@ bool Embed_Update(float dt)
     if (embed.menuOpen) {   /* paused: no game frames */
         embed.acc = 0.0;
         if (embed.crtOpen) { Embed_CrtInput(dt, gp, toggle); return true; }
+        if (embed.portsetOpen) { Embed_PortsetInput(dt, gp, toggle); return true; }
         if (toggle) {
             if (embed.external) embed.externalResumeRequested = true;
             Embed_SetMenu(false);
@@ -1613,6 +1819,8 @@ bool Embed_Update(float dt)
         bool ok = IsKeyPressed(KEY_A) || Nso_PadConfirmPressed(0);
         if (embed.menuSel == EMBED_MENU_CRT && (ok || right)) {
             Embed_CrtOpenScreen();
+        } else if (embed.menuSel == EMBED_MENU_PORTSET && (ok || right)) {
+            Embed_PortsetOpenScreen();
         } else if (slots && Embed_MenuItemAvailable(embed.menuSel) && (ok || right)) {
             if (embed.stateDir[0]) { embed.slotsFocus = true; embed.slotSel = 0; Sfx_Play(SFX_CLICK); }
         } else if (ok) {
@@ -1631,9 +1839,12 @@ bool Embed_Update(float dt)
 
     if (embed.external) return true;
 
-    int n = Embed_PaceFrames(&embed.acc, dt, embed.fps);
     bool rwPaused = false, rwBack = false, rwFf = false, fast = false;
     if (embed.ring) Rewind_LocalCtl(&rwPaused, &rwBack, &rwFf);
+    if (embed.skipInterp) embed.skipInterp(rwFf || rwBack);
+    double paceFps = (embed.presentFps && !rwFf && !rwBack && !rwPaused) ? embed.presentFps() : embed.fps;
+    if (paceFps < 1.0) paceFps = embed.fps;
+    int n = Embed_PaceFrames(&embed.acc, dt, paceFps);
     if (rwPaused) { n = 0; embed.acc = 0.0; }
     else if (rwFf) n *= EMBED_FF_SPEED;
     if (n > 0) {
@@ -1667,10 +1878,13 @@ bool Embed_Update(float dt)
                 }
                 break;
             }
-            embed.snap->save(embed.ring + (size_t)((embed.rwFrame + 1) % EMBED_RW_FRAMES) * sz);
+            bool logic = !embed.willLogic || embed.willLogic();
+            if (logic) embed.snap->save(embed.ring + (size_t)((embed.rwFrame + 1) % EMBED_RW_FRAMES) * sz);
             f = embed.api->frame(&p1);
-            embed.rwFrame++;
-            Rewind_LocalPublish(f.rgb24, f.width, f.height, false);
+            if (logic) {
+                embed.rwFrame++;
+                Rewind_LocalPublish(f.rgb24, f.width, f.height, false);
+            }
             fast |= rwFf;
         }
         if (embed.rumble) N64Pad_Rumble(embed.rumble());   /* held N64PAD_HOLD_MS: stops when frames stop */
@@ -1847,6 +2061,77 @@ static void Embed_DrawCrt(Font font, EmbedScreen screen, const char *const text[
     DrawRectangleLinesEx(area, fmaxf(1.0f, roundf(2.0f * k)), Fade(panel, a));
 }
 
+
+/* Same layout as the CRT Geometry sub-screen: labels and values on the left, a
+ * live preview of the paused picture on the right. a: the sub-screen's opacity. */
+static void Embed_DrawPortSet(Font font, EmbedScreen screen, float k, float divX,
+                              float a, Color panel, Color selInk)
+{
+    const PortsetTable *tab = Portset_TableForPath(embed.data);
+    if (!tab) return;
+    int rows[128], n = Embed_PortsetRows(rows, 128), vis = Embed_PortsetVis();
+    float ox = roundf(-28.0f * k * (1.0f - a));
+    float fs = roundf(34.0f * k), pitch = roundf(62.0f * k), barH = roundf(56.0f * k);
+    float bx = roundf(150.0f * k) + ox, top = roundf(70.0f * k);
+    int scroll = embed.portsetScroll;
+    if (scroll < 0) scroll = 0;
+    if (n > vis && scroll > n - vis) scroll = n - vis;
+    for (int j = 0; j < vis && scroll + j < n; j++) {
+        int i = rows[scroll + j];
+        const PortsetItem *it = &tab->items[i];
+        float cy = top + pitch * (float)j;
+        bool sel = (i == embed.portsetSel) && Portset_Selectable(it);
+        Color ink = sel ? selInk : WHITE;
+        if (sel) DrawRectangleRec((Rectangle){ bx, cy - barH * 0.5f, divX - bx, barH }, Fade(panel, a));
+        const char *label = T(it->label);
+        Vector2 m = MeasureTextEx(font, label, fs, 0.0f);
+        float lx = bx + roundf(34.0f * k);
+        if (it->type == PORTSET_GROUP) lx = bx + roundf(8.0f * k);
+        DrawTextEx(font, label, (Vector2){ lx, roundf(cy - m.y * 0.5f) }, fs, 0.0f, Fade(ink, a * (it->type == PORTSET_GROUP ? 0.7f : 1.0f)));
+        if (it->type != PORTSET_GROUP && it->type != PORTSET_RESET) {
+            float x0 = roundf(640.0f * k) + ox, w = roundf(300.0f * k), h = roundf(16.0f * k), bw = fmaxf(1.0f, roundf(2.0f * k));
+            float bt = Portset_BarT(it, Embed_PsGetI, Embed_PsGetF);
+            if (bt >= 0.0f) {
+                Rectangle box = { x0, roundf(cy - h * 0.5f), w, h };
+                DrawRectangleLinesEx(box, bw, Fade(ink, a));
+                float inner = w - 4.0f * bw;
+                DrawRectangleRec((Rectangle){ x0 + 2.0f * bw, box.y + 2.0f * bw, inner * bt, h - 4.0f * bw },
+                                 Fade(ink, a));
+                float mid = roundf(x0 + w * (it->max > it->min ? (it->def - it->min) / (it->max - it->min) : 0.5f));
+                DrawRectangleRec((Rectangle){ mid - bw * 0.5f, box.y - roundf(7.0f * k), bw, roundf(7.0f * k) }, Fade(ink, a * 0.8f));
+                DrawRectangleRec((Rectangle){ mid - bw * 0.5f, box.y + h, bw, roundf(7.0f * k) }, Fade(ink, a * 0.8f));
+            } else {
+                char val[64];
+                Portset_ValueText(it, val, (int)sizeof(val), Embed_PsGetI, Embed_PsGetF, Lang_Get());
+                Vector2 vm = MeasureTextEx(font, val, fs, 0.0f);
+                DrawTextEx(font, val, (Vector2){ x0 + w - vm.x, roundf(cy - vm.y * 0.5f) }, fs, 0.0f, Fade(ink, a));
+            }
+        }
+        if (sel && embed.portsetHold > 0.0f && !embed.portsetHoldDone)
+            DrawRectangleRec((Rectangle){ bx, cy + barH * 0.5f - roundf(5.0f * k), (divX - bx) * (embed.portsetHold / EMBED_CRT_HOLD_SEC),
+                             roundf(5.0f * k) }, Fade(selInk, a));
+    }
+    Rectangle area = { roundf(1040.0f * k) + ox, roundf(240.0f * k), roundf(800.0f * k), roundf(600.0f * k) };
+    Texture2D tex = embed.tex;
+    Rectangle src = { 0, 0, (float)embed.fbw, (float)embed.fbh };
+    bool raw = !embed.external || crtSession.rawFrames;
+    if (!raw && Rewind_LiveFrame(&tex, &src)) raw = true;
+    Rectangle fit = Embed_DestForScreen(screen, area.width, area.height, (int)src.width, (int)src.height);
+    if (fit.width > area.width || fit.height > area.height) {
+        float sc = fminf(area.width / src.width, area.height / src.height);
+        fit = (Rectangle){ 0, 0, floorf(src.width * sc), floorf(src.height * sc) };
+        fit.x = floorf((area.width - fit.width) * 0.5f);
+        fit.y = floorf((area.height - fit.height) * 0.5f);
+    }
+    Rectangle dst = { area.x + fit.x, area.y + fit.y, fit.width, fit.height };
+    DrawRectangleRec(area, Fade(BLACK, a));
+    if (raw && Embed_UseCrt(screen) && CrtGeom_Ready())
+        CrtGeom_Draw(tex, src, dst, Embed_CrtScan(screen), Fade(WHITE, a));
+    else
+        DrawTexturePro(tex, src, dst, (Vector2){ 0 }, 0.0f, Fade(WHITE, a));
+    DrawRectangleLinesEx(area, fmaxf(1.0f, roundf(2.0f * k)), Fade(panel, a));
+}
+
 void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_COUNT], Shader blur, int blurDirLoc)
 {
     if (!embed.active) return;
@@ -1906,7 +2191,7 @@ void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_
     DrawRectangleRec((Rectangle){ divX, roundf(40.0f * k), fmaxf(1.0f, roundf(2.0f * k)), roundf(1000.0f * k) },
                      Fade(panel, a));
     int visibleRow = 0;
-    const float ce = Embed_MenuEase(embed.crtT), aMain = a * (1.0f - ce);   /* the main list gives way to the sub-screen */
+    const float ce = Embed_MenuEase(fmaxf(embed.crtT, embed.portsetT)), aMain = a * (1.0f - ce);   /* the main list gives way to the sub-screen */
     for (int i = 0; i < EMBED_MENU_COUNT && aMain > 0.0f; i++) {
         if (!Embed_MenuItemAvailable(i)) continue;
         float cy = roundf((300.0f + 92.0f * visibleRow++) * k);
@@ -1923,7 +2208,8 @@ void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_
     if (embed.stateDir[0] && (!embed.external || embed.externalSlots) && aMain > 0.0f
         && (embed.menuSel == EMBED_MENU_LOAD || embed.menuSel == EMBED_MENU_SAVE))
         Embed_DrawSlots(font, text, k, ox, aMain, panel, selInk);
-    if (ce > 0.0f) Embed_DrawCrt(font, screen, text, k, divX, a * ce, panel, selInk);
+    if (embed.crtT > 0.0f) Embed_DrawCrt(font, screen, text, k, divX, a * Embed_MenuEase(embed.crtT), panel, selInk);
+    if (embed.portsetT > 0.0f) Embed_DrawPortSet(font, screen, k, divX, a * Embed_MenuEase(embed.portsetT), panel, selInk);
     if (embed.statusTimer > 0.0f) {
         float statusFs = fmaxf(20.0f, 28.0f * k);
         Vector2 status = MeasureTextEx(font, embed.statusText, statusFs, 0.0f);

@@ -10323,7 +10323,7 @@ int main(int argc, char **argv) {
             DrawEnterTransition();
         } else if (currentState == EMBED) {
             const char *const text[EMBED_TXT_COUNT] = { T(S_EMB_CONTINUE), T(S_EMB_LOAD), T(S_EMB_SAVE),
-                T(S_EMB_RESTART), T(S_EMB_CRT), T(S_EMB_QUIT), T(S_EMB_SLOT), T(S_EMB_NODATA), T(S_EMB_DATE),
+                T(S_EMB_RESTART), T(S_EMB_CRT), T(S_EMB_PORTSET), T(S_EMB_QUIT), T(S_EMB_SLOT), T(S_EMB_NODATA), T(S_EMB_DATE),
                 T(S_EMB_LOADING),
                 T(S_CRT_GAMMA), T(S_CRT_MGAMMA), T(S_CRT_OVERSCAN), T(S_CRT_SAT), T(S_CRT_CURV), T(S_CRT_DIST),
                 T(S_CRT_ANGLE), T(S_CRT_ASPECT), T(S_CRT_CORNER), T(S_CRT_CSMOOTH), T(S_CRT_HALATION),
@@ -10333,7 +10333,7 @@ int main(int argc, char **argv) {
             else Embed_Draw(font, ActiveEmbedScreen(), text, blurShaderOk ? blurShader : (Shader){ 0 }, blurDirLoc);
             if (Rewind_IsLocal() && Embed_MenuOpacity() <= 0.0f)
                 Rewind_Draw(font, T(S_RW_SUSPEND), T(S_RW_HOLDKEY), T(S_RW_REWIND), T(S_RW_FF), T(S_RW_BACK));
-            DrawInfoBarEx(font, Embed_CrtOpen() ? T(S_EMB_CRT_INFO) : T(S_SIDEBAR_INFO), Embed_MenuOpacity(), 0.0f);
+            DrawInfoBarEx(font, (Embed_CrtOpen() || Embed_PortSetOpen()) ? T(S_EMB_CRT_INFO) : T(S_SIDEBAR_INFO), Embed_MenuOpacity(), 0.0f);
             if (gameExitPhase == GAME_EXIT_FADE || gameExitPhase == GAME_EXIT_CLOSE)
                 DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, gameExitT));
             if (gameEnterPhase == GAME_ENTER_START || gameEnterPhase == GAME_ENTER_FADE) {

@@ -53,20 +53,41 @@ index bc0ccb1..faee4f9 100644
  #ifndef __SWITCH__
      Ship::Context::GetInstance()->GetLogger()->set_level(
 diff --git a/src/port/interpolation/FrameInterpolation.cpp b/src/port/interpolation/FrameInterpolation.cpp
-index 8d6c31c..9151d46 100644
+index 8d6c31c..b7e4c10 100644
 --- a/src/port/interpolation/FrameInterpolation.cpp
 +++ b/src/port/interpolation/FrameInterpolation.cpp
-@@ -416,7 +416,9 @@ bool camera_interpolation = true;
+@@ -410,6 +410,11 @@ unordered_map<Mtx*, MtxF> FrameInterpolation_Interpolate(float step) {
+     return ctx.mtx_replacements;
+ }
+ 
++// @nso starshipmod.cpp: 1 during NSO rewind / fast forward (keep recording off).
++extern "C" int NsoSkipInterpolation __attribute__((weak));
++
+ bool camera_interpolation = true;
  
  void FrameInterpolation_ShouldInterpolateFrame(bool shouldInterpolate) {
++    (void)shouldInterpolate;
      // camera_interpolation = shouldInterpolate;
 -    is_recording = shouldInterpolate;
-+    // @nso Never start recording mid-frame when interpolation is off ("Original", 20): a later
-+    // RecordCloseChild would pop the root path and the next append would read an empty stack.
-+    is_recording = shouldInterpolate && GameEngine::GetInterpolationFPS() != 20;
++    // @nso Do not toggle is_recording mid-frame. Turning it off skips CloseChild,
++    // then turning it on lets a later CloseChild pop the root path (crash in
++    // RecordMatrixPop, sooner with fast forward). StartRecord / StopRecord own
++    // the flag. Original (20) and NSO fast-forward also keep it off (StartRecord).
  }
  
  void FrameInterpolation_StartRecord(void) {
+@@ -423,8 +428,12 @@ void FrameInterpolation_StartRecord(void) {
+         is_recording = false;
+         return;
+     }
+-    if (GameEngine::GetInterpolationFPS() != 20) {
++    if (GameEngine::GetInterpolationFPS() != 20 && !NsoSkipInterpolation) {
+         is_recording = true;
++    } else {
++        is_recording = false;
+     }
+ }
+ 
 diff --git a/src/port/ui/ImguiUI.cpp b/src/port/ui/ImguiUI.cpp
 index 5874ac2..a256827 100644
 --- a/src/port/ui/ImguiUI.cpp

@@ -79,6 +79,40 @@ typedef struct NsomodSnapshot {
 #define NSOMOD_SNAPSHOT_ENTRY "nsomod_snapshot"
 typedef const NsomodSnapshot *(*nsomod_snapshot_fn)(void);
 
+
+/* Optional: CVars for the per-port settings page (src/portset.h, src/embed.h). */
+#define NSOMOD_CVAR_ENTRY "nsomod_cvar"
+#define NSOMOD_CVAR_VERSION 1
+typedef struct NsomodCvar {
+    int version;
+    int (*get_int)(const char *name, int def);
+    void (*set_int)(const char *name, int val);
+    float (*get_float)(const char *name, float def);
+    void (*set_float)(const char *name, float val);
+    void (*save)(void);
+    void (*apply)(const char *name);   /* live apply after a set; NULL = none extra */
+} NsomodCvar;
+typedef const NsomodCvar *(*nsomod_cvar_fn)(void);
+
+/* Optional: pictures per second NSO should show (interpolation). 0 or missing =
+ * use NsomodApi.fps (the game's own rate). */
+#define NSOMOD_PRESENT_FPS_ENTRY "nsomod_present_fps"
+typedef double (*nsomod_present_fps_fn)(void);
+
+/* Optional: true if the last frame() advanced game logic (not just an
+ * interpolated picture). Missing: every frame() is a logic frame. */
+#define NSOMOD_DID_LOGIC_ENTRY "nsomod_did_logic"
+typedef bool (*nsomod_did_logic_fn)(void);
+
+/* Optional: true if the next frame() will advance game logic (no leftover
+ * interpolated picture). Missing: every frame() advances logic. */
+#define NSOMOD_WILL_LOGIC_ENTRY "nsomod_will_logic"
+typedef bool (*nsomod_will_logic_fn)(void);
+
+/* Optional: during rewind / fast forward, skip interpolation recording. */
+#define NSOMOD_SKIP_INTERP_ENTRY "nsomod_skip_interp"
+typedef void (*nsomod_skip_interp_fn)(bool on);
+
 #ifdef __cplusplus
 }
 #endif

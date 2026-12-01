@@ -7,7 +7,7 @@ HDRS := src/nso.h src/launch.h src/scrape.h src/systems/nes.h src/systems/snes.h
 HDRS += src/gamesel.h src/gamesel_ui.h src/hide.h src/fav.h src/covers.h src/sneslist.h src/syslist.h
 HDRS += src/status.h src/statuspanel.h src/enteranim.h src/rewindanim.h src/rewind.h src/crtgeom.h src/crtparams.h src/n64pad.h
 HDRS += src/update.h src/padmap.h src/padui.h src/jspad.h src/version.h src/version_ui.h src/sysstatus.h
-HDRS += src/romid.h src/catpick.h src/portget.h src/portsrc.h
+HDRS += src/romid.h src/catpick.h src/portget.h src/portsrc.h src/portset.h
 # built into nso (portsrc.h): the PC Ports tab builds SM64 and Star Fox 64 from them on the user's machine
 HDRS += embed/nsomod.h embed/sm64/Makefile embed/sm64/sm64mod.c embed/sm64/sm64glue.c embed/sm64/reloc.h embed/sm64/nso-build.sh
 HDRS += embed/starship/Makefile embed/starship/starshipmod.cpp embed/starship/addpic.sh embed/starship/nso-build.sh
@@ -183,6 +183,8 @@ check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 	./padmap_test
 	$(CC) $(CFLAGS) -o crtparams_test src/crtparams_test.c -lm
 	./crtparams_test
+	$(CC) $(CFLAGS) -o portset_test src/portset_test.c
+	./portset_test
 	$(CC) $(CFLAGS) -o version_test src/version_test.c
 	./version_test
 	$(CC) $(CFLAGS) -o version_scan_test src/version_scan_test.c
@@ -190,7 +192,7 @@ check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 
 check: src/gamesel_test.c src/gamesel.h tools/game_install.sh src/sneslist_test.c src/sneslist.h src/syslist.h assets/data/snes-titles.txt assets/data/gamecube-titles.txt assets/data/megadrive-titles.txt src/hide_test.c src/hide.h src/fav_test.c src/fav.h src/covers_test.c src/covers.h src/coverreveal_test.c src/coverreveal.h
 check: src/romid_test.c src/romid.h src/catpick.h src/portget_test.c src/portget.h
-check: src/crtparams_test.c src/crtparams.h src/status_test.c src/status.h src/sysstatus_test.c src/sysstatus.h src/enteranim_test.c src/enteranim.h src/rewindanim_test.c src/rewindanim.h src/hideanim_test.c src/hideanim.h
+check: src/crtparams_test.c src/crtparams.h src/portset_test.c src/portset.h src/status_test.c src/status.h src/sysstatus_test.c src/sysstatus.h src/enteranim_test.c src/enteranim.h src/rewindanim_test.c src/rewindanim.h src/hideanim_test.c src/hideanim.h
 
 # Tests, then build and open NSO on DISPLAY=:1 (a copy already open there is closed first).
 test: check nso nso-norumble.so
@@ -200,7 +202,7 @@ test: check nso nso-norumble.so
 	DISPLAY=:1 setsid nohup ./nso >/dev/null 2>&1 </dev/null &
 
 clean:
-	rm -f nso nso.exe nso-norumble.so scrape_test romid_test update_test savestate_test repos_test portget_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test coverreveal_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test version_test version_scan_test sysstatus_test
+	rm -f nso nso.exe nso-norumble.so scrape_test romid_test update_test savestate_test repos_test portget_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test coverreveal_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test portset_test version_test version_scan_test sysstatus_test
 	rm -rf build-release dist/nso
 
 .PHONY: embed soh-nso windows test clean release

@@ -4,6 +4,20 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Star Fox 64: Starship settings.** The suspend menu gains a Starship
+  settings entry directly below CRT Geometry, only while that port is
+  running. It opens a page with the same layout as CRT Geometry (list,
+  cursor, hold A to reset, the same Back/Reset legend). Graphics (including
+  an FPS choice: Original, which stays 20 internally, then 30, 60, 120,
+  144, 165, 240 and 360), Gameplay, Fixes, Restoration, HUD, Cheats and
+  Developer extras are there; Texture Filter and Disable Gamma Boost say
+  they need a restart. Values are Starship's CVars in
+  `ports/N64/starship/starship.cfg.json`. Fast forward at a non-Original
+  FPS no longer starts interpolation recording mid-frame (the earlier
+  crash). NSO shows interpolated pictures when you pick 60 or above, and
+  keeps rewind history on game frames. Rebuild Star Fox 64 from the PC
+  Ports tab.
+
 - **Star Fox 64: fast-forward crash, rewind cost.** With frame
   interpolation off ("Original"), Starship turned its interpolation
   recording on in the middle of a frame (the starfield), and the next
