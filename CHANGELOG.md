@@ -4,6 +4,16 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Star Fox 64 lag.** The module drew every game frame twice (Starship's
+  60 fps frame interpolation, each with a GPU readback) while NSO shows
+  the game's 30 fps; it now asks Starship for one picture per frame
+  ("Original"). Its rewind history no longer resets the kernel's
+  soft-dirty bits every frame (/proc/self/clear_refs walked and
+  write-protected the whole process, GPU driver included); it compares
+  the game's ~10 MB state with its copy instead. Measured headless (same
+  machine, software GL): 20 ms to 8.4 ms per game frame. Rebuild Star
+  Fox 64 from the PC Ports tab to get it.
+
 - **Star Fox 64 in the release build, built on the user's machine
   (Starship).** The N64 PC Ports tab has a Starship row; A checks the build
   tools first (missing ones are named on the state line), then downloads

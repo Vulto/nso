@@ -123,6 +123,10 @@ bool ModInit(const NsomodConfig* cfg) {
     setenv("NSO_EMBED_MODE", "1", 1);
     setenv("SDL_AUDIODRIVER", "dummy", 1);   /* NSO plays the captured samples */
     GameEngine::Create();
+    /* One picture per game frame: NSO shows the game at its own 30 fps (nsomod fps), so Starship's
+     * 60 fps frame interpolation drew every frame twice (with a GPU readback each) for a picture
+     * NSO never shows. 20 is Starship's "Original" setting. */
+    CVarSetInteger("gInterpolationFPS", 20);
     M.win = SDL_GL_GetCurrentWindow();
     M.ctx = SDL_GL_GetCurrentContext();
     if (!M.win || !M.ctx) { HostRestore(); return false; }
@@ -272,10 +276,12 @@ void Relocate(uint8_t* p, size_t n, const uint64_t lo[2], const uint64_t size[2]
  * a 16-byte ticket and the states stay here, as in embed/sm64: `shadow` is a copy of the state at
  * the newest ticket; each ticket after the oldest keeps the bytes it changed, as they were before
  * (64-byte pieces), so going back puts those bytes back one ticket at a time. The pages the game
- * wrote since the last ticket come from the kernel's soft-dirty bits (/proc/self/pagemap, reset
- * through /proc/self/clear_refs); where those cannot be read, every page is compared. Within one
- * run the libraries and libultraship's resources do not move, so nothing is relocated. NSO asks
- * between two frames, when libultraship's audio thread waits for the next one. */
+ * changed since the last ticket are found by comparing the state with shadow, page by page (a few
+ * MB of reads). Not the kernel's soft-dirty bits as embed/sm64 does: resetting them
+ * (/proc/self/clear_refs) walks and write-protects the whole process, which with libultraship and
+ * the GPU driver loaded, cost more per frame than the comparison. Within one run the libraries and
+ * libultraship's resources do not move, so nothing is relocated. NSO asks between two frames, when
+ * libultraship's audio thread waits for the next one. */
 constexpr size_t kRwPage = 4096, kRwPiece = 64;
 constexpr int kRwKeep = 640;                  /* tickets kept: more than NSO's 600 frames */
 constexpr size_t kRwBudget = size_t(192) << 20;   /* bytes of history kept at most (the oldest go first) */
@@ -290,8 +296,7 @@ struct Rw {
     unsigned n = 0;
     size_t total = 0;
     std::vector<RwPage> page;
-    std::vector<uint8_t> shadow, dirty, tmp;
-    std::vector<uint64_t> pme;
+    std::vector<uint8_t> shadow, tmp;
     uint64_t run = 0, top = 0;
     int nrec = 0;
     std::vector<uint8_t> rec[kRwKeep];   /* by seq % kRwKeep: runs of { uint32 off, uint32 len, len old bytes } */
@@ -305,33 +310,13 @@ void RwStop() {
     malloc_trim(0);   /* the history's pages back to the system */
 }
 
-void RwClearDirty() {
-    const int fd = open("/proc/self/clear_refs", O_WRONLY | O_CLOEXEC);
-    if (fd < 0) return;
-    if (write(fd, "4", 1) != 1) {}
-    close(fd);
-}
-
-/* RW->dirty[i]: page i may differ from shadow (all of them without soft-dirty bits). */
-void RwFindDirty() {
-    const int fd = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
-    size_t i = 0;
-    for (unsigned r = 0; r < RW->n; r++) {
-        const uintptr_t p0 = RW->lo[r] / kRwPage, p1 = (RW->hi[r] + kRwPage - 1) / kRwPage;
-        const size_t n = p1 - p0;
-        const bool ok = fd >= 0 && pread(fd, RW->pme.data(), n * 8, off_t(p0 * 8)) == ssize_t(n * 8);
-        for (size_t k = 0; k < n; k++, i++) RW->dirty[i] = !ok || (RW->pme[k] >> 55 & 1);
-    }
-    if (fd >= 0) close(fd);
-}
-
 bool RwStart() {
     Lib g;
     RwStop();
     if (!LibFind(&g, reinterpret_cast<const void*>(&Main_Initialize))) return false;
     RW = new (std::nothrow) Rw;
     if (!RW) return false;
-    size_t most = 0, npages = 0;
+    size_t npages = 0;
     for (unsigned r = 0; r < g.nrw; r++) {
         RW->lo[r] = g.rw[r][0];
         RW->hi[r] = g.rw[r][0] + g.rw[r][1];
@@ -339,13 +324,10 @@ bool RwStart() {
         RW->total += g.rw[r][1];
         const size_t n = (RW->hi[r] + kRwPage - 1) / kRwPage - RW->lo[r] / kRwPage;
         npages += n;
-        most = std::max(most, n);
     }
     RW->n = g.nrw;
     try {
         RW->page.resize(npages);
-        RW->dirty.resize(npages);
-        RW->pme.resize(most);
         RW->shadow.resize(RW->total);
     } catch (...) { RwStop(); return false; }
     size_t i = 0;
@@ -358,7 +340,6 @@ bool RwStart() {
         }
     for (unsigned r = 0; r < RW->n; r++)
         memcpy(RW->shadow.data() + RW->base[r], reinterpret_cast<const void*>(RW->lo[r]), RW->hi[r] - RW->lo[r]);
-    RwClearDirty();
     RW->run = ++gRwRuns;
     RW->top = 1;
     RW->on = true;
@@ -373,14 +354,12 @@ void RwDropOldest() {
 
 /* The state now becomes ticket top + 1: what changed since top, its older bytes kept. */
 bool RwNext() {
-    RwFindDirty();
     std::vector<uint8_t>& t = RW->tmp;
     t.clear();
     size_t runAt = 0, runEnd = 0;   /* the open run: its header in tmp, its end in shadow */
     bool open_ = false;
     try {
         for (size_t i = 0; i < RW->page.size(); i++) {
-            if (!RW->dirty[i]) continue;
             const RwPage& pg = RW->page[i];
             uint8_t *mem = reinterpret_cast<uint8_t*>(pg.a), *sh = RW->shadow.data() + pg.off;
             const size_t len = pg.b - pg.a;
@@ -404,7 +383,6 @@ bool RwNext() {
             }
         }
     } catch (...) { RwStop(); return false; }   /* shadow is half updated: start over */
-    RwClearDirty();
     if (RW->nrec == kRwKeep - 1) RwDropOldest();
     size_t kept = t.size();
     for (int k = 0; k < kRwKeep; k++) kept += RW->rec[k].size();
@@ -446,10 +424,11 @@ bool SnapLoad(const void* buf) {
     memcpy(&t, buf, sizeof t);
     if (!M.live || !RW || !RW->on || t.run != RW->run || t.seq > RW->top || t.seq < RW->top - uint64_t(RW->nrec))
         return false;
-    RwFindDirty();   /* back to shadow (the newest ticket) where the game wrote since */
-    for (size_t i = 0; i < RW->page.size(); i++)
-        if (RW->dirty[i])
-            memcpy(reinterpret_cast<void*>(RW->page[i].a), RW->shadow.data() + RW->page[i].off, RW->page[i].b - RW->page[i].a);
+    for (const RwPage& pg : RW->page) {   /* back to shadow (the newest ticket) where the game wrote since */
+        void* mem = reinterpret_cast<void*>(pg.a);
+        const uint8_t* sh = RW->shadow.data() + pg.off;
+        if (memcmp(mem, sh, pg.b - pg.a)) memcpy(mem, sh, pg.b - pg.a);
+    }
     for (; RW->top > t.seq; RW->top--, RW->nrec--) {   /* then one ticket back at a time */
         std::vector<uint8_t>& r = RW->rec[RW->top % kRwKeep];
         const uint8_t *p = r.data(), *end = p + r.size();
@@ -463,7 +442,6 @@ bool SnapLoad(const void* buf) {
         }
         std::vector<uint8_t>().swap(r);
     }
-    RwClearDirty();
     std::lock_guard<std::mutex> lock(M.audioMutex);   /* the newer position's sound */
     M.audio.clear();
     M.audioPos = 0.0;
