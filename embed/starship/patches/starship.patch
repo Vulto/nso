@@ -53,10 +53,10 @@ index bc0ccb1..faee4f9 100644
  #ifndef __SWITCH__
      Ship::Context::GetInstance()->GetLogger()->set_level(
 diff --git a/src/port/interpolation/FrameInterpolation.cpp b/src/port/interpolation/FrameInterpolation.cpp
-index 8d6c31c..b7e4c10 100644
+index 8d6c31c..1309b94 100644
 --- a/src/port/interpolation/FrameInterpolation.cpp
 +++ b/src/port/interpolation/FrameInterpolation.cpp
-@@ -410,6 +410,11 @@ unordered_map<Mtx*, MtxF> FrameInterpolation_Interpolate(float step) {
+@@ -412,11 +412,18 @@ unordered_map<Mtx*, MtxF> FrameInterpolation_Interpolate(float step) {
      return ctx.mtx_replacements;
  }
  
@@ -76,7 +76,7 @@ index 8d6c31c..b7e4c10 100644
  }
  
  void FrameInterpolation_StartRecord(void) {
-@@ -423,8 +428,12 @@ void FrameInterpolation_StartRecord(void) {
+@@ -430,8 +437,10 @@ void FrameInterpolation_StartRecord(void) {
          is_recording = false;
          return;
      }
