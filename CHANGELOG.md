@@ -4,6 +4,16 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Star Fox 64: fast forward at 4x with interpolation on.** At 60 fps
+  and above, fast forward drew every game update two or more times and
+  showed the extra pictures as frames, so it ran at about 2x. During fast
+  forward and rewind the module now draws each update once ("Original" for
+  that frame only, the setting is not changed), so fast forward is 4x at
+  every FPS setting. The pictures per second NSO shows now follow what
+  Starship really draws (its setting, capped at the display's refresh rate
+  while its vsync setting is on), so a setting above the refresh rate no
+  longer speeds the game up. Rebuild Star Fox 64 from the PC Ports tab.
+
 - **Star Fox 64: Starship settings.** The suspend menu gains a Starship
   settings entry directly below CRT Geometry, only while that port is
   running. It opens a page with the same layout as CRT Geometry (list,

@@ -62,6 +62,8 @@ extern u16 gNextGameState;   /* sys.h */
 }
 void push_frame();   /* port/Game.cpp */
 
+extern "C" int NsoSkipInterpolation;   /* set by nsomod_skip_interp (below) */
+
 namespace {
 constexpr int kW = 640, kH = 480;
 constexpr int kInRate = 32000, kHostRate = 48000;
@@ -153,10 +155,23 @@ NsomodFrame ModFrame(const NsomodInput* in) {
     gDidLogic = false;
     if (M.live) {
         if (M.pics.empty()) {
+            /* NSO rewind / fast forward: one game update per call, drawn once ("Original" for
+             * this frame only, not saved), so fast forward is 4x at every FPS setting. */
+            const bool once = NsoSkipInterpolation != 0;
+            const int fps = CVarGetInteger("gInterpolationFPS", 20), match = CVarGetInteger("gMatchRefreshRate", 0);
+            if (once) {
+                CVarSetInteger("gInterpolationFPS", 20);
+                if (match) CVarSetInteger("gMatchRefreshRate", 0);
+            }
             GameCurrent();
             WindowIsRunning();
             push_frame();   /* may capture several interpolated pictures into M.pics */
             GameRelease();
+            if (once) {
+                CVarSetInteger("gInterpolationFPS", fps);
+                if (match) CVarSetInteger("gMatchRefreshRate", match);
+                while (M.pics.size() > 1) M.pics.pop_front();   /* only the update's last picture */
+            }
             gDidLogic = true;
         }
         if (!M.pics.empty()) {
@@ -749,8 +764,11 @@ extern "C" __attribute__((visibility("default"))) const NsomodCvar* nsomod_cvar(
 
 extern "C" __attribute__((visibility("default"))) double nsomod_present_fps(void)
 {
-    int v = CVarGetInteger("gInterpolationFPS", 20);
-    return v <= 30 ? 30.0 : double(v);
+    /* What Starship really draws per game update: the setting, capped at the display's refresh
+     * rate while its vsync setting is on (GameEngine::GetInterpolationFPS), in steps of 30. */
+    if (!M.live) return 30.0;
+    const unsigned v = GameEngine::GetInterpolationFPS();
+    return v <= 30 ? 30.0 : 30.0 * double((v + 29) / 30);
 }
 extern "C" __attribute__((visibility("default"))) bool nsomod_did_logic(void) { return gDidLogic; }
 extern "C" __attribute__((visibility("default"))) bool nsomod_will_logic(void) { return M.pics.empty(); }
