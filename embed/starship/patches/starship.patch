@@ -52,6 +52,21 @@ index bc0ccb1..faee4f9 100644
  
  #ifndef __SWITCH__
      Ship::Context::GetInstance()->GetLogger()->set_level(
+diff --git a/src/port/interpolation/FrameInterpolation.cpp b/src/port/interpolation/FrameInterpolation.cpp
+index 8d6c31c..9151d46 100644
+--- a/src/port/interpolation/FrameInterpolation.cpp
++++ b/src/port/interpolation/FrameInterpolation.cpp
+@@ -416,7 +416,9 @@ bool camera_interpolation = true;
+ 
+ void FrameInterpolation_ShouldInterpolateFrame(bool shouldInterpolate) {
+     // camera_interpolation = shouldInterpolate;
+-    is_recording = shouldInterpolate;
++    // @nso Never start recording mid-frame when interpolation is off ("Original", 20): a later
++    // RecordCloseChild would pop the root path and the next append would read an empty stack.
++    is_recording = shouldInterpolate && GameEngine::GetInterpolationFPS() != 20;
+ }
+ 
+ void FrameInterpolation_StartRecord(void) {
 diff --git a/src/port/ui/ImguiUI.cpp b/src/port/ui/ImguiUI.cpp
 index 5874ac2..a256827 100644
 --- a/src/port/ui/ImguiUI.cpp

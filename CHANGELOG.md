@@ -4,6 +4,17 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Star Fox 64: fast-forward crash, rewind cost.** With frame
+  interpolation off ("Original"), Starship turned its interpolation
+  recording on in the middle of a frame (the starfield), and the next
+  closed child emptied its matrix stack: a crash in
+  `FrameInterpolation_RecordMatrixPop`, sooner with fast forward (more
+  frames). NSO's Starship patch keeps recording off then. Rewind recording
+  now asks the kernel which pages of the game's .bss were written
+  (userfaultfd write-protect + PAGEMAP_SCAN, Linux 6.7+) instead of
+  comparing all ~10 MB each frame: 2.7 ms → 0.45 ms per game frame here.
+  Rebuild Star Fox 64 from the PC Ports tab.
+
 - **Statistics: PC Ports.** The Statistics tab counts installed PC ports
   as their own category, PC Ports (cyan); one not installed yet counts as
   Not available. Systems without emulation (N64) no longer list Emulated,

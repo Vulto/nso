@@ -17,6 +17,10 @@
 #include <zlib.h>
 #include <fcntl.h>
 #include <malloc.h>
+#include <linux/fs.h>
+#include <linux/userfaultfd.h>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -276,10 +280,13 @@ void Relocate(uint8_t* p, size_t n, const uint64_t lo[2], const uint64_t size[2]
  * a 16-byte ticket and the states stay here, as in embed/sm64: `shadow` is a copy of the state at
  * the newest ticket; each ticket after the oldest keeps the bytes it changed, as they were before
  * (64-byte pieces), so going back puts those bytes back one ticket at a time. The pages the game
- * changed since the last ticket are found by comparing the state with shadow, page by page (a few
- * MB of reads). Not the kernel's soft-dirty bits as embed/sm64 does: resetting them
- * (/proc/self/clear_refs) walks and write-protects the whole process, which with libultraship and
- * the GPU driver loaded, cost more per frame than the comparison. Within one run the libraries and
+ * changed since the last ticket are found by comparing the state with shadow, page by page. The
+ * .bss (~9 MB of the ~10) is anonymous memory: there the kernel says which pages were written
+ * (userfaultfd write-protect, async, and PAGEMAP_SCAN on that range only, Linux 6.7+), so only those
+ * are compared; without it (older kernel) every page is (~2.5 ms a frame). Not the kernel's
+ * soft-dirty bits as embed/sm64 does: resetting them (/proc/self/clear_refs) walks and
+ * write-protects the whole process, which with libultraship and the GPU driver loaded, cost more
+ * per frame than the comparison. Within one run the libraries and
  * libultraship's resources do not move, so nothing is relocated. NSO asks between two frames, when
  * libultraship's audio thread waits for the next one. */
 constexpr size_t kRwPage = 4096, kRwPiece = 64;
@@ -287,7 +294,8 @@ constexpr int kRwKeep = 640;                  /* tickets kept: more than NSO's 6
 constexpr size_t kRwBudget = size_t(192) << 20;   /* bytes of history kept at most (the oldest go first) */
 
 struct RwTicket { uint64_t run, seq; };   /* run 0 = no state */
-struct RwPage { uintptr_t a, b; size_t off; };   /* a page's part of the state and where it sits in shadow */
+struct RwPage { uintptr_t a, b; size_t off; bool trk; };   /* a page's part of the state, where it sits
+                                                            * in shadow, written pages known (trk) */
 
 struct Rw {
     bool on = false;
@@ -300,8 +308,88 @@ struct Rw {
     uint64_t run = 0, top = 0;
     int nrec = 0;
     std::vector<uint8_t> rec[kRwKeep];   /* by seq % kRwKeep: runs of { uint32 off, uint32 len, len old bytes } */
+    int uffd = -1, pagemap = -1;          /* write tracking of [tlo, thi) */
+    uintptr_t tlo = 0, thi = 0;
+    std::vector<uint8_t> cand;            /* per page: compare it this time */
+    std::vector<page_region> wr;
+    ~Rw() {
+        if (uffd >= 0) close(uffd);       /* unregisters the range */
+        if (pagemap >= 0) close(pagemap);
+    }
 } *RW = nullptr;
 uint64_t gRwRuns = 0;
+
+/* Write tracking for the largest anonymous mapping inside the state (the .bss); false = none. */
+bool RwTrackStart() {
+    FILE* f = fopen("/proc/self/maps", "r");
+    char line[512];
+    uintptr_t lo = 0, hi = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        unsigned long a, b, ino;
+        char perm[8];
+        int path = 0;
+        if (sscanf(line, "%lx-%lx %7s %*s %*s %lu %n", &a, &b, perm, &ino, &path) < 4 || ino != 0 || perm[1] != 'w')
+            continue;
+        if (path > 0 && line[path] && line[path] != '\n') continue;   /* [heap], [stack]... */
+        for (unsigned r = 0; r < RW->n; r++)
+            if (a >= RW->lo[r] && b <= (RW->hi[r] + kRwPage - 1) / kRwPage * kRwPage && b - a > hi - lo) { lo = a; hi = b; }
+    }
+    if (f) fclose(f);
+    if (hi - lo < 64 * kRwPage) return false;
+    RW->uffd = int(syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY));
+    if (RW->uffd < 0) return false;
+    uffdio_api api{};
+    api.api = UFFD_API;
+    api.features = UFFD_FEATURE_WP_ASYNC | UFFD_FEATURE_WP_UNPOPULATED;
+    uffdio_register reg{};
+    reg.range = { lo, hi - lo };
+    reg.mode = UFFDIO_REGISTER_MODE_WP;
+    uffdio_writeprotect wp{};
+    wp.range = reg.range;
+    wp.mode = UFFDIO_WRITEPROTECT_MODE_WP;
+    RW->pagemap = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+    if (RW->pagemap < 0 || ioctl(RW->uffd, UFFDIO_API, &api) != 0 || ioctl(RW->uffd, UFFDIO_REGISTER, &reg) != 0 ||
+        ioctl(RW->uffd, UFFDIO_WRITEPROTECT, &wp) != 0) {
+        close(RW->uffd);
+        RW->uffd = -1;
+        return false;
+    }
+    RW->tlo = lo;
+    RW->thi = hi;
+    return true;
+}
+
+/* Marks the tracked pages written since the last call (and write-protects them again); false = the
+ * kernel could not say: compare them all. */
+bool RwTrackScan() {
+    size_t first = 0;   /* index of the page at tlo: pages are in address order, region by region */
+    for (unsigned r = 0; r < RW->n; r++) {
+        const uintptr_t p0 = RW->lo[r] / kRwPage, p1 = (RW->hi[r] + kRwPage - 1) / kRwPage;
+        if (RW->tlo / kRwPage >= p0 && RW->tlo / kRwPage < p1) { first += RW->tlo / kRwPage - p0; break; }
+        first += p1 - p0;
+    }
+    RW->wr.resize(256);
+    for (uintptr_t at = RW->tlo; at < RW->thi;) {
+        pm_scan_arg a{};
+        a.size = sizeof a;
+        a.flags = PM_SCAN_WP_MATCHING | PM_SCAN_CHECK_WPASYNC;
+        a.start = at;
+        a.end = RW->thi;
+        a.vec = reinterpret_cast<uintptr_t>(RW->wr.data());
+        a.vec_len = RW->wr.size();
+        a.category_mask = PAGE_IS_WRITTEN;
+        a.return_mask = PAGE_IS_WRITTEN;
+        const long n = ioctl(RW->pagemap, PAGEMAP_SCAN, &a);
+        if (n < 0 || a.walk_end <= at) return false;
+        for (long k = 0; k < n; k++)
+            for (uintptr_t p = RW->wr[k].start; p < RW->wr[k].end; p += kRwPage) {
+                const size_t i = first + (p - RW->tlo) / kRwPage;
+                if (i < RW->cand.size()) RW->cand[i] = 1;
+            }
+        at = a.walk_end;   /* the vector was full: on from where the walk stopped */
+    }
+    return true;
+}
 
 void RwStop() {
     if (!RW) return;
@@ -328,8 +416,10 @@ bool RwStart() {
     RW->n = g.nrw;
     try {
         RW->page.resize(npages);
+        RW->cand.resize(npages);
         RW->shadow.resize(RW->total);
     } catch (...) { RwStop(); return false; }
+    const bool trk = RwTrackStart();   /* before shadow is taken: no write in between is missed */
     size_t i = 0;
     for (unsigned r = 0; r < RW->n; r++)
         for (uintptr_t p = RW->lo[r] / kRwPage * kRwPage; p < RW->hi[r]; p += kRwPage, i++) {
@@ -337,6 +427,7 @@ bool RwStart() {
             pg.a = std::max(p, RW->lo[r]);
             pg.b = std::min(p + kRwPage, RW->hi[r]);
             pg.off = RW->base[r] + (pg.a - RW->lo[r]);
+            pg.trk = trk && pg.a >= RW->tlo && pg.b <= RW->thi;
         }
     for (unsigned r = 0; r < RW->n; r++)
         memcpy(RW->shadow.data() + RW->base[r], reinterpret_cast<const void*>(RW->lo[r]), RW->hi[r] - RW->lo[r]);
@@ -358,9 +449,11 @@ bool RwNext() {
     t.clear();
     size_t runAt = 0, runEnd = 0;   /* the open run: its header in tmp, its end in shadow */
     bool open_ = false;
+    const bool scanned = RW->uffd >= 0 && (std::fill(RW->cand.begin(), RW->cand.end(), 0), RwTrackScan());
     try {
         for (size_t i = 0; i < RW->page.size(); i++) {
             const RwPage& pg = RW->page[i];
+            if (scanned && pg.trk && !RW->cand[i]) continue;   /* not written since the last ticket */
             uint8_t *mem = reinterpret_cast<uint8_t*>(pg.a), *sh = RW->shadow.data() + pg.off;
             const size_t len = pg.b - pg.a;
             if (!memcmp(mem, sh, len)) continue;
