@@ -15,9 +15,14 @@
 /* Must fit a full catalog (the NES wiki list is well over 1024). */
 #define STATUS_MAX_ROWS MAX_GAMES
 
+/* Statistics categories: the StatusType ones plus PC Ports, the ports NSO gets ready itself
+ * (portget.h) once installed; one not installed yet counts as Not available. */
+#define STATUS_CAT_PORTS ST_COUNT
+#define STATUS_CAT_COUNT (ST_COUNT + 1)
+
 typedef struct {
     const GameEntry *game;
-    StatusType type;
+    int type;   /* StatusType or STATUS_CAT_PORTS */
     bool playable;
 } StatusRow;
 
@@ -34,7 +39,7 @@ enum { STATUS_EMU_ACTIONS = 1 };
 
 static StatusRow statusRows[STATUS_MAX_ROWS];
 static int statusRowCount = 0, statusTop = 0;
-static int statusCounts[ST_COUNT], statusTotal = 0, statusPlayable = 0;
+static int statusCounts[STATUS_CAT_COUNT], statusTotal = 0, statusPlayable = 0;
 static const char *statusSystemName = "";
 static int statusTab = STATUS_TAB_STATS;
 static int statusEmuRow = 0;
@@ -85,20 +90,25 @@ static int Status_PortCatalog(int repo) {
 #else
 #define STATUS_TYPE_SHOWN(t) 1
 #endif
+/* Categories this system lists: no Emulated without a Mednafen core (N64), PC Ports only when the
+ * system has one. Set by Status_Open. */
+static bool statusCatShown[STATUS_CAT_COUNT];
 static int Status_ShownTypes(void) {
     int n = 0;
-    for (int t = 0; t < ST_COUNT; t++) if (STATUS_TYPE_SHOWN(t)) n++;
+    for (int t = 0; t < STATUS_CAT_COUNT; t++) if (statusCatShown[t]) n++;
     return n;
 }
 
-static const Color statusColors[ST_COUNT] = {
+static const Color statusColors[STATUS_CAT_COUNT] = {
     { 66, 133, 244, 255 },    /* recompilation: blue */
     { 52, 168, 83, 255 },     /* native source port: green */
     { 155, 89, 182, 255 },    /* emulated: purple */
     { 245, 150, 40, 255 },    /* not available: orange */
+    { 0, 172, 193, 255 },     /* PC Ports: cyan */
 };
 
-static const char *Status_TypeName(StatusType t) {
+static const char *Status_TypeName(int t) {
+    if (t == STATUS_CAT_PORTS) return T(S_TAB_PORTS);
     static const char *const en[ST_COUNT] = { "Recompilation", "Native source port", "Emulated", "Not available" };
     static const char *const pt[ST_COUNT] = { "Recompilação", "Port nativo (código-fonte)", "Emulado", "Indisponível" };
     return (Lang_Get() == LANG_PT ? pt : en)[t];
@@ -128,10 +138,18 @@ static void Status_Open(void) {
     memset(statusCounts, 0, sizeof(statusCounts));
     const System *sys = ActiveSystem();
     statusSystemName = sys->platform->name ? sys->platform->name : "";
+    for (int t = 0; t < ST_COUNT; t++) statusCatShown[t] = STATUS_TYPE_SHOWN(t);
+    if (!Version_MednafenMod(currentSystem)) statusCatShown[ST_EMULATED] = false;
+    statusCatShown[STATUS_CAT_PORTS] = false;
     for (int i = 0; i < *sys->gameCount && statusRowCount < STATUS_MAX_ROWS; i++) {
         const GameEntry *g = &sys->games[i];
-        StatusType gt = Status_Classify(g);
-        if (!STATUS_TYPE_SHOWN(gt)) continue;
+        const PortAsset *pa = PortGet_ForModule(g->dir, g->binary);
+        int gt = Status_Classify(g);
+        if (pa) {   /* installed: PC Ports; not yet: Not available */
+            statusCatShown[STATUS_CAT_PORTS] = true;
+            gt = PortGet_Ready(pa) ? STATUS_CAT_PORTS : ST_NONE;
+        }
+        if (gt != STATUS_CAT_PORTS && !STATUS_TYPE_SHOWN(gt)) continue;
         StatusRow *r = &statusRows[statusRowCount++];
         r->game = g;
         r->type = gt;
@@ -446,9 +464,9 @@ static void Status_DrawStats(Font font, Rectangle card, float lw, float rad, flo
     Rectangle tr = { ix, by, iw, bh };
     DrawRectangleRounded(tr, 1.0f, 12, Fade(track, a));
     int used = 0;
-    for (int t = 0; t < ST_COUNT; t++) if (statusCounts[t] > 0) used++;
+    for (int t = 0; t < STATUS_CAT_COUNT; t++) if (statusCounts[t] > 0) used++;
     float room = iw - gap * (float)(used > 0 ? used - 1 : 0), x = ix;
-    for (int t = 0; t < ST_COUNT; t++) {
+    for (int t = 0; t < STATUS_CAT_COUNT; t++) {
         if (statusCounts[t] <= 0 || statusTotal <= 0) continue;
         float w = room * (float)statusCounts[t] / (float)statusTotal;
         DrawRectangleRounded((Rectangle){ x, by, w, bh }, 1.0f, 12, Fade(statusColors[t], a));
@@ -457,8 +475,8 @@ static void Status_DrawStats(Font font, Rectangle card, float lw, float rad, flo
 
     float ly = by + bh + sh * 0.025f, ds = sh * 0.011f, ts = sh * 0.023f;
     int shownN = Status_ShownTypes(), shownI = 0;
-    for (int t = 0; t < ST_COUNT; t++) {
-        if (!STATUS_TYPE_SHOWN(t)) continue;
+    for (int t = 0; t < STATUS_CAT_COUNT; t++) {
+        if (!statusCatShown[t]) continue;
         float ry = ly + legendRow * (float)shownI, cy = ry + legendRow * 0.5f;
         DrawCircleV((Vector2){ ix + ds, cy }, ds, Fade(statusColors[t], a));
         float nx = ix + ds * 3.0f;
@@ -466,7 +484,7 @@ static void Status_DrawStats(Font font, Rectangle card, float lw, float rad, flo
         snprintf(cnt, sizeof(cnt), Status_Word(4), statusCounts[t], Status_Percent(statusCounts[t], statusTotal));
         Status_TextR(font, cnt, ix + iw, cy - ts * 0.5f, ts, iw * 0.5f, Fade(light, a));
         float cw = MeasureTextEx(font, cnt, ts, 2.0f).x;
-        Details_Text(font, Status_TypeName((StatusType)t), (Vector2){ nx, cy - ts * 0.5f }, ts,
+        Details_Text(font, Status_TypeName(t), (Vector2){ nx, cy - ts * 0.5f }, ts,
                      iw - ds * 3.0f - cw - 12.0f, Fade(ink, a));
         shownI++;
         if (shownI < shownN)

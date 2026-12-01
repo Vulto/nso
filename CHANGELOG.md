@@ -4,6 +4,12 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Statistics: PC Ports.** The Statistics tab counts installed PC ports
+  as their own category, PC Ports (cyan); one not installed yet counts as
+  Not available. Systems without emulation (N64) no longer list Emulated,
+  so N64 shows PC Ports and Not available; NES lists Super Mario Bros
+  under PC Ports next to Emulated.
+
 - **Ports by system.** PC ports live in `ports/<System>/<port>/`, with the
   same system folder names as `roms/` (`ports/NES/smb`, `ports/N64/sm64`,
   `ports/N64/starship`). At startup NSO moves an install from the old
