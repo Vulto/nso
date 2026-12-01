@@ -91,6 +91,18 @@ static const unsigned char portsrc_sk_mod[] = {
 static const unsigned char portsrc_sk_addpic[] = {
 #embed "../embed/spaghettikart/addpic.sh"
 };
+static const unsigned char portsrc_sk_heap[] = {
+#embed "../embed/spaghettikart/nsoheap.cpp"
+};
+static const unsigned char portsrc_sk_heaph[] = {
+#embed "../embed/spaghettikart/nsoheap.h"
+};
+static const unsigned char portsrc_sk_heapsyms[] = {
+#embed "../embed/spaghettikart/heap.syms"
+};
+static const unsigned char portsrc_sk_noextern[] = {
+#embed "../embed/spaghettikart/nso_noextern.h"
+};
 static const unsigned char portsrc_sk_recipe[] = {
 #embed "../embed/spaghettikart/nso-build.sh"
 };
@@ -104,6 +116,10 @@ static const PortSrcFile portsrc_spaghettikart[] = {
     { "embed/spaghettikart/Makefile", portsrc_sk_makefile, sizeof(portsrc_sk_makefile) },
     { "embed/spaghettikart/spaghettimod.cpp", portsrc_sk_mod, sizeof(portsrc_sk_mod) },
     { "embed/spaghettikart/addpic.sh", portsrc_sk_addpic, sizeof(portsrc_sk_addpic) },
+    { "embed/spaghettikart/nsoheap.cpp", portsrc_sk_heap, sizeof(portsrc_sk_heap) },
+    { "embed/spaghettikart/nsoheap.h", portsrc_sk_heaph, sizeof(portsrc_sk_heaph) },
+    { "embed/spaghettikart/heap.syms", portsrc_sk_heapsyms, sizeof(portsrc_sk_heapsyms) },
+    { "embed/spaghettikart/nso_noextern.h", portsrc_sk_noextern, sizeof(portsrc_sk_noextern) },
     { "embed/spaghettikart/nso-build.sh", portsrc_sk_recipe, sizeof(portsrc_sk_recipe) },
     { "embed/spaghettikart/patches/spaghettikart.patch", portsrc_sk_patch, sizeof(portsrc_sk_patch) },
     { "embed/spaghettikart/patches/libultraship.patch", portsrc_sk_lus_patch, sizeof(portsrc_sk_lus_patch) },

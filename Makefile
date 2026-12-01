@@ -13,6 +13,8 @@ HDRS += embed/nsomod.h embed/sm64/Makefile embed/sm64/sm64mod.c embed/sm64/sm64g
 HDRS += embed/starship/Makefile embed/starship/starshipmod.cpp embed/starship/addpic.sh embed/starship/nso-build.sh
 HDRS += embed/starship/patches/starship.patch embed/starship/patches/libultraship.patch
 HDRS += embed/spaghettikart/Makefile embed/spaghettikart/spaghettimod.cpp embed/spaghettikart/addpic.sh
+HDRS += embed/spaghettikart/nsoheap.cpp embed/spaghettikart/nsoheap.h embed/spaghettikart/heap.syms
+HDRS += embed/spaghettikart/nso_noextern.h
 HDRS += embed/spaghettikart/nso-build.sh embed/spaghettikart/patches/spaghettikart.patch
 HDRS += embed/spaghettikart/patches/libultraship.patch
 

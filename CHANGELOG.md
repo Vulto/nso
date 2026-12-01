@@ -16,10 +16,15 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
   Original 30, then 60, 120, 144, 165, 240, 360), Gameplay, Fixes, HUD,
   Cheats and Developer extras. Saves and settings are in
   `saves/n64/spaghettikart/`; on the first start a copy of
-  `saves/n64/mk64/` goes there (the old folder stays). No suspend points,
-  rewind or fast forward for this game yet (SpaghettiKart keeps the race
-  in C++ objects a snapshot cannot restore); the Suspend Menu hides Load
-  and Save for any in-process game without suspend points.
+  `saves/n64/mk64/` goes there (the old folder stays). Rewind and fast
+  forward work as in Star Fox 64 (the same controls and legends; fast
+  forward is 4x at every FPS setting): the game's C++ objects (world,
+  karts, actors, tracks) live in a heap region NSO keeps with the game's
+  memory (`embed/spaghettikart/nsoheap.cpp`), and a rewind the game cannot
+  take back safely is refused rather than applied. No suspend points for
+  this game yet: its race points into libultraship's loaded resources (sound
+  banks, samples, models), which sit elsewhere in every run; the Suspend
+  Menu hides Load and Save for any in-process game without suspend points.
 
 - **Star Fox 64: fast forward at 4x with interpolation on.** At 60 fps
   and above, fast forward drew every game update two or more times and

@@ -133,7 +133,7 @@ GameEntry n64_games[] = {
         .dir = "ports/N64/spaghettikart",   /* SpaghettiKart inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/spaghettikart install` */
         .binary = "libspaghettikartmod.so",
         .orient = SLOT_ORIENT_INHERIT,
-        .embedRomKey = "n64.spaghettikart_dir",   /* config and saves (mk64.o2r / spaghetti.o2r here win over ports/N64/spaghettikart's); no suspend points */
+        .embedRomKey = "n64.spaghettikart_dir",   /* config and saves (mk64.o2r / spaghetti.o2r here win over ports/N64/spaghettikart's); rewind and fast forward, no suspend points */
     },
     {
         .title = "Mario Party 3",

@@ -15,6 +15,123 @@ index 9eac9a2..02e0eb6 100644
  if(SPAGHETTIKART_IOS)
    target_compile_definitions(${PROJECT_NAME} PRIVATE PLATFORM_IOS=1)
    set_xcode_property(${PROJECT_NAME} PRODUCT_BUNDLE_IDENTIFIER ${PROJECT_ID}
+diff --git a/src/engine/TrackBrowser.cpp b/src/engine/TrackBrowser.cpp
+index d7c3907..ccefafd 100644
+--- a/src/engine/TrackBrowser.cpp
++++ b/src/engine/TrackBrowser.cpp
+@@ -1,4 +1,5 @@
+ #include "TrackBrowser.h"
++#include "port/nso_heap.h"
+ #include "port/Engine.h"
+ #include "engine/editor/SceneManager.h"
+ #include "engine/tracks/CustomTrack.h"
+@@ -23,6 +24,9 @@ void TrackBrowser::FindCustomTracks() {
+         // The track has a valid scene file, add it to the registry
+         if (manager->HasFile(sceneFile)) {
+             auto archive = manager->GetArchiveFromFile(sceneFile);
++#ifdef NSO_BUILD
++            archive = NsoUnowned(archive); // @nso tracks keep it in game memory (port/nso_heap.h)
++#endif
+ 
+             TrackInfo info;
+             info.Path = dir;
+@@ -56,6 +60,9 @@ void TrackBrowser::FindCustomTracks() {
+ 
+                 // Create the track
+                 auto archive = manager->GetArchiveFromFile(file);
++#ifdef NSO_BUILD
++                archive = NsoUnowned(archive); // @nso tracks keep it in game memory (port/nso_heap.h)
++#endif
+                 auto track = std::make_unique<CustomTrack>();
+                 track->Archive = archive;
+                 track->ResourceName = info.ResourceName;
+diff --git a/src/engine/editor/SceneManager.cpp b/src/engine/editor/SceneManager.cpp
+index 36e42e9..8d396ca 100644
+--- a/src/engine/editor/SceneManager.cpp
++++ b/src/engine/editor/SceneManager.cpp
+@@ -1,3 +1,4 @@
++#include "port/nso_heap.h"
+ #include "SceneManager.h"
+ 
+ #include "port/Game.h"
+@@ -118,6 +119,10 @@ namespace TrackEditor {
+          * Manually loading a custom asset file (scene.json) with no extractor class means that
+          * the init data needs to be manually populated
+          */
++#ifdef NSO_BUILD
++        std::shared_ptr<Ship::IResource> nsoRes;
++        { NsoRealHeap nsoHeap; // @nso the resource manager keeps initData and the resource
++#endif
+         auto initData = std::make_shared<Ship::ResourceInitData>();
+         initData->Parent = track->Archive;
+         initData->Format = RESOURCE_FORMAT_BINARY;
+@@ -127,8 +132,14 @@ namespace TrackEditor {
+ 
+         // Load the scene file and return the json data
+         Ship::ResourceIdentifier id(sceneFile, 0, track->Archive);
++#ifdef NSO_BUILD
++        nsoRes = GameEngine::Instance->context->GetResourceManager()->LoadResource(id, true, initData);
++        }
++        nlohmann::json data = std::static_pointer_cast<Ship::Json>(nsoRes)->Data;
++#else
+         nlohmann::json data = std::static_pointer_cast<Ship::Json>(
+             GameEngine::Instance->context->GetResourceManager()->LoadResource(id, true, initData))->Data;
++#endif
+ 
+         // Check that the data is valid
+         if (data.is_null() || !data.is_object() || data.empty()) {
+@@ -159,6 +170,10 @@ namespace TrackEditor {
+          * Manually loading a custom asset file (scene.json) with no extractor class means that
+          * the init data needs to be manually populated
+          */
++#ifdef NSO_BUILD
++        std::shared_ptr<Ship::IResource> nsoRes;
++        { NsoRealHeap nsoHeap; // @nso the resource manager keeps initData and the resource
++#endif
+         auto initData = std::make_shared<Ship::ResourceInitData>();
+         initData->Parent = archive;
+         initData->Format = RESOURCE_FORMAT_BINARY;
+@@ -168,8 +183,14 @@ namespace TrackEditor {
+ 
+         // Load the scene file and return the json data
+         Ship::ResourceIdentifier id(sceneFile, 0, archive);
++#ifdef NSO_BUILD
++        nsoRes = GameEngine::Instance->context->GetResourceManager()->LoadResource(id, true, initData);
++        }
++        nlohmann::json data = std::static_pointer_cast<Ship::Json>(nsoRes)->Data;
++#else
+         nlohmann::json data = std::static_pointer_cast<Ship::Json>(
+             GameEngine::Instance->context->GetResourceManager()->LoadResource(id, true, initData))->Data;
++#endif
+ 
+         // Check that the data is valid
+         if (data.is_null() || !data.is_object() || data.empty()) {
+@@ -199,6 +220,10 @@ namespace TrackEditor {
+         * Manually loading a custom asset file with no extractor class means that
+         * the init data needs to be manually populated
+         */
++#ifdef NSO_BUILD
++        std::shared_ptr<MK64::Minimap> ptr;
++        { NsoRealHeap nsoHeap; // @nso the resource manager keeps initData and the resource
++#endif
+         auto initData = std::make_shared<Ship::ResourceInitData>();
+         initData->Parent = track->Archive;
+         initData->Format = RESOURCE_FORMAT_BINARY;
+@@ -206,8 +231,14 @@ namespace TrackEditor {
+         initData->Type = static_cast<uint32_t>(MK64::ResourceType::Minimap);
+         initData->ResourceVersion = 0;
+ 
++#ifdef NSO_BUILD
++        ptr = std::static_pointer_cast<MK64::Minimap>(
++            GameEngine::Instance->context->GetResourceManager()->LoadResource(minimapPath, true, initData));
++        }
++#else
+         std::shared_ptr<MK64::Minimap> ptr = std::static_pointer_cast<MK64::Minimap>(
+             GameEngine::Instance->context->GetResourceManager()->LoadResource(minimapPath, true, initData));
++#endif
+ 
+         if (ptr) {
+             SPDLOG_INFO("  Minimap Loaded!");
 diff --git a/src/engine/mods/ModManager.cpp b/src/engine/mods/ModManager.cpp
 index ff2a2b3..5f559ca 100644
 --- a/src/engine/mods/ModManager.cpp
@@ -73,10 +190,27 @@ index 23036ad..39d7d60 100644
      return IDYES;
  #else
 diff --git a/src/port/Game.cpp b/src/port/Game.cpp
-index 19a41f6..e0e6870 100644
+index 19a41f6..a24f50b 100644
 --- a/src/port/Game.cpp
 +++ b/src/port/Game.cpp
-@@ -993,6 +993,40 @@ void push_frame() {
+@@ -985,14 +985,57 @@ static void ApplyPendingReset() {
+ 
+ void push_frame() {
+     ApplyPendingReset();
++#ifdef NSO_BUILD
++    // @nso The update's sound first, then its logic: the sound thread reads what the logic writes,
++    // and running both at once makes a rewound or fast-forwarded stretch play out differently.
++    GameEngine::StartAudioFrame();
++    GameEngine::EndAudioFrame();
++    GameEngine::Instance->StartFrame();
++    thread5_iteration();
++#else
+     GameEngine::StartAudioFrame();
+     GameEngine::Instance->StartFrame();
+     thread5_iteration();
+     GameEngine::EndAudioFrame();
++#endif
+     // thread5_game_loop();
      // Graphics_ThreadUpdate();w
  }
  
@@ -117,7 +251,7 @@ index 19a41f6..e0e6870 100644
  void CM_ThrowRuntimeError(const char* fmt, ...) {
      char error_mesg[2048];
  
-@@ -1006,12 +1040,14 @@ void CM_ThrowRuntimeError(const char* fmt, ...) {
+@@ -1006,12 +1049,14 @@ void CM_ThrowRuntimeError(const char* fmt, ...) {
  
      SPDLOG_ERROR(error_mesg);
  
@@ -132,3 +266,28 @@ index 19a41f6..e0e6870 100644
  
      exit(EXIT_FAILURE);
  }
+diff --git a/src/port/nso_heap.h b/src/port/nso_heap.h
+new file mode 100644
+index 0000000..64fad7f
+--- /dev/null
++++ b/src/port/nso_heap.h
+@@ -0,0 +1,19 @@
++// @nso NSO (spaghettimod.cpp) keeps the game's heap in a region its rewind and suspend points copy.
++// Two helpers for the few places where the game hands memory to libultraship, which keeps it:
++//   NsoRealHeap   in its scope the game allocates from the normal heap (libultraship keeps the object)
++//   NsoUnowned    a shared_ptr that does not count: the archive stays alive in libultraship anyway, and
++//                 a count kept in game memory would go wrong when that memory goes back in time
++#pragma once
++#ifdef NSO_BUILD
++#include <memory>
++extern "C" void NsoHeapReal(int on) __attribute__((weak));   // nsoheap.cpp (NSO)
++struct NsoRealHeap {
++    NsoRealHeap() { if (NsoHeapReal) NsoHeapReal(1); }
++    ~NsoRealHeap() { if (NsoHeapReal) NsoHeapReal(0); }
++    NsoRealHeap(const NsoRealHeap&) = delete;
++    NsoRealHeap& operator=(const NsoRealHeap&) = delete;
++};
++template <class T> std::shared_ptr<T> NsoUnowned(const std::shared_ptr<T>& p) {
++    return std::shared_ptr<T>(std::shared_ptr<T>(), p.get());
++}
++#endif

@@ -3,9 +3,12 @@
 # (patches/, applied by nso-build.sh; a dev checkout must carry them as local changes): the
 # port's own CMake build (build-nso, -fPIC) compiles everything, then its objects are re-linked
 # here in two libraries, as embed/starship does:
-#   libmk64game.so           every decompiled C object
-#   libspaghettikartmod.so   SpaghettiKart's C++ engine, libultraship, the port glue and
-#                            spaghettimod.cpp
+#   libmk64game.so           the game: every decompiled C object and SpaghettiKart's own C++ game
+#                            code (world, actors, objects, tracks, editor ...), its allocation calls
+#                            sent to NSO's heap (heap.syms, nsoheap.cpp) so that a copy of this
+#                            library's data and of that heap is a copy of the race (rewind)
+#   libspaghettikartmod.so   the engine: libultraship, SpaghettiKart's engine files (ENGINE below:
+#                            window, menus, resources, audio, mods), nsoheap.cpp and spaghettimod.cpp
 #
 #   make          configure + build the port (build-nso), then both libraries
 #   make install  both libraries into ports/N64/spaghettikart (NSO's install folder for the
@@ -44,27 +47,49 @@ port: configure
 
 # The port's own compile flags for its C++ files, minus the per-file parts.
 FLAGS = $(shell ninja -C $(BN) -t commands Spaghettify | grep 'src/port/Game.cpp' | head -1 \
-        | sed 's/^[^ ]* //; s/ -MD .*//; s/ -o [^ ]*//; s/ -c [^ ]*//')
+        | sed 's/^[^ ]*addpic\.sh //; s/^[^ ]* //; s/ -MD .*//; s/ -o [^ ]*//; s/ -c [^ ]*//')
 # The port's link line, minus its objects and output: libraries and system flags.
 LIBS = $(shell ninja -C $(BN) -t commands Spaghettify | tail -1 | sed 's/ && cd .*//' | tr ' ' '\n' \
         | grep -E '^(/|_deps|torch|-l|libultraship)' | grep -v 'CMakeFiles/Spaghettify.dir\|/usr/bin/c++' | sed 's#^\(_deps\|torch\|libultraship\)#$(BN)/\1#' | tr '\n' ' ')
 
-GAME_O = $(shell find $(OD) -name '*.c.o' 2>/dev/null)
-PORT_O = $(shell find $(OD) -name '*.cpp.o' 2>/dev/null)
+# SpaghettiKart's C++ files that belong to the engine (they keep the normal heap); every other
+# object is the game's.
+ENGINE = src/port/Engine.cpp src/port/SpaghettiGui.cpp src/port/GameExtractor.cpp \
+         src/port/ui/% src/port/resource/% src/port/audio/% src/engine/mods/%
+ALL_O    = $(shell cd $(OD) 2>/dev/null && find . -name '*.o' | sed 's#^\./##' | sort)
+ENGINE_O = $(addprefix $(OD)/,$(filter $(addsuffix .o,$(ENGINE)),$(ALL_O)))
+GAME_SRC = $(filter-out $(addsuffix .o,$(ENGINE)),$(ALL_O))
+GAME_O   = $(addprefix $(OD)/,$(GAME_SRC))
 
 # This file is built with -O3 -Wall -Werror; the port's headers count as system headers
 # (-isystem), so their own warnings do not stop the build.
-$(B)/spaghettimod.o: spaghettimod.cpp ../nsomod.h
+$(B)/spaghettimod.o: spaghettimod.cpp ../nsomod.h nsoheap.h
 	@mkdir -p $(B)
 	$(CXX) $(subst -I,-isystem ,$(FLAGS)) -I$(NSO) -fPIC -O3 -Wall -Werror -c $< -o $@
 
-$(B)/libmk64game.so: $(GAME_O)
+$(B)/nsoheap.o: nsoheap.cpp nsoheap.h
 	@mkdir -p $(B)
-	$(CXX) -shared -o $@ $^ -Wl,-soname,libmk64game.so -Wl,-z,relro -Wl,-Bsymbolic -Wl,--build-id=sha1 -lm
+	$(CXX) -std=gnu++20 -fPIC -O3 -Wall -Wextra -Werror -c $< -o $@
 
-$(B)/libspaghettikartmod.so: $(B)/spaghettimod.o $(PORT_O) $(B)/libmk64game.so
-	$(CXX) -shared -o $@ $(B)/spaghettimod.o $(PORT_O) -L$(B) -lmk64game -Wl,-rpath,'$$ORIGIN' \
-	    -Wl,-Bsymbolic -Wl,-z,nodelete -Wl,--build-id=sha1 -pthread $(LIBS) -lGL -lX11 -lz
+# -Bsymbolic-functions: the game calls its own functions, while data both libraries carry (C++
+# inline and template statics) is one copy, the engine's. --wrap (heap.syms): the game's
+# malloc / free / operator new / delete ... calls go to nsoheap.cpp's __wrap_ functions, and its
+# osGetCount to spaghettimod.cpp's (a clock that counts game updates, so replays repeat).
+$(B)/libmk64game.so: $(GAME_O) heap.syms
+	@mkdir -p $(B)
+	@printf '%s\n' $(GAME_O) >$(B)/game.rsp
+	@awk 'NF {print "-Wl,--wrap=" $$1}' heap.syms >$(B)/wrap.rsp
+	$(CXX) -shared -o $@ @$(B)/game.rsp @$(B)/wrap.rsp -Wl,-soname,libmk64game.so -Wl,-z,relro -Wl,-z,now \
+	    -Wl,-Bsymbolic-functions -Wl,--build-id=sha1 -lm
+
+# Everything the game library uses from libultraship's static archives is kept in the engine
+# library (--undefined), which exports it.
+$(B)/libspaghettikartmod.so: $(B)/spaghettimod.o $(B)/nsoheap.o $(ENGINE_O) $(B)/libmk64game.so
+	@nm -D --undefined-only $(B)/libmk64game.so | awk '$$1 == "U" && $$2 !~ /@/ {print "-Wl,--undefined=" $$2}' >$(B)/undef.rsp
+	@printf '%s\n' $(ENGINE_O) >$(B)/engine.rsp
+	$(CXX) -shared -o $@ $(B)/spaghettimod.o $(B)/nsoheap.o @$(B)/engine.rsp @$(B)/undef.rsp \
+	    -L$(B) -lmk64game -Wl,-rpath,'$$ORIGIN' -Wl,-Bsymbolic -Wl,-z,nodelete -Wl,--build-id=sha1 \
+	    -pthread $(LIBS) -lGL -lX11 -lz -ldl
 
 install: all
 	mkdir -p ../../ports/N64/spaghettikart

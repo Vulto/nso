@@ -159,9 +159,12 @@ and the build are deleted, and a failed build keeps
 `saves/n64/spaghettikart/` (on the first start, a copy of an older
 `saves/n64/mk64/` goes there; the old folder stays). In game: the Suspend
 Menu (Home), CRT Geometry and SpaghettiKart settings (Graphics with an FPS
-choice, Gameplay, Fixes, HUD, Cheats, Developer). No suspend points, rewind or
-fast forward yet: SpaghettiKart keeps the race in C++ objects that a memory
-snapshot cannot restore, so those are hidden for this game.
+choice, Gameplay, Fixes, HUD, Cheats, Developer), rewind and fast forward as in
+Star Fox 64 (fast forward 4x at every FPS setting; the game's C++ objects live
+in a heap region NSO keeps with the game's memory, `embed/spaghettikart/nsoheap.cpp`).
+No suspend points yet: the race points into libultraship's loaded resources
+(sound banks, samples, models), which sit elsewhere in every run, so Load and
+Save are hidden for this game.
 
 ![Port status overlay](docs/screenshots/port-status.png)
 
