@@ -1,9 +1,9 @@
 /* portsrc.h - NSO's own module sources for the "build" ports (embed/sm64, embed/starship,
  * embed/spaghettikart and embed/nsomod.h), built into the nso binary. The PC Ports tab's A (portget.h) writes a port's files
  * to a staging folder and runs its recipe (embed/<id>/nso-build.sh, sourced by main.c's
- * PortGet_BuildScript), which builds them on the user's machine against the port's official source,
- * downloaded from its own project at a pinned commit (sha256 checked). Nothing of the ports (or of
- * the games) is in here: only NSO's code, and NSO's own small patches to the ports. */
+ * PortGet_BuildScript), which builds them on the user's machine against the port's source,
+ * downloaded from the nso-dev fork at a pinned tag or commit (sha256 checked). Nothing of the
+ * ports (or of the games) is in here: only NSO's code. */
 #ifndef NSO_PORTSRC_H
 #define NSO_PORTSRC_H
 
@@ -65,19 +65,11 @@ static const unsigned char portsrc_ss_addpic[] = {
 static const unsigned char portsrc_ss_recipe[] = {
 #embed "../embed/starship/nso-build.sh"
 };
-static const unsigned char portsrc_ss_patch[] = {
-#embed "../embed/starship/patches/starship.patch"
-};
-static const unsigned char portsrc_ss_lus_patch[] = {
-#embed "../embed/starship/patches/libultraship.patch"
-};
 static const PortSrcFile portsrc_starship[] = {
     { "embed/starship/Makefile", portsrc_ss_makefile, sizeof(portsrc_ss_makefile) },
     { "embed/starship/starshipmod.cpp", portsrc_ss_mod, sizeof(portsrc_ss_mod) },
     { "embed/starship/addpic.sh", portsrc_ss_addpic, sizeof(portsrc_ss_addpic) },
     { "embed/starship/nso-build.sh", portsrc_ss_recipe, sizeof(portsrc_ss_recipe) },
-    { "embed/starship/patches/starship.patch", portsrc_ss_patch, sizeof(portsrc_ss_patch) },
-    { "embed/starship/patches/libultraship.patch", portsrc_ss_lus_patch, sizeof(portsrc_ss_lus_patch) },
     { "embed/nsomod.h", portsrc_api, sizeof(portsrc_api) },
 };
 
@@ -106,12 +98,6 @@ static const unsigned char portsrc_sk_noextern[] = {
 static const unsigned char portsrc_sk_recipe[] = {
 #embed "../embed/spaghettikart/nso-build.sh"
 };
-static const unsigned char portsrc_sk_patch[] = {
-#embed "../embed/spaghettikart/patches/spaghettikart.patch"
-};
-static const unsigned char portsrc_sk_lus_patch[] = {
-#embed "../embed/spaghettikart/patches/libultraship.patch"
-};
 static const PortSrcFile portsrc_spaghettikart[] = {
     { "embed/spaghettikart/Makefile", portsrc_sk_makefile, sizeof(portsrc_sk_makefile) },
     { "embed/spaghettikart/spaghettimod.cpp", portsrc_sk_mod, sizeof(portsrc_sk_mod) },
@@ -121,8 +107,6 @@ static const PortSrcFile portsrc_spaghettikart[] = {
     { "embed/spaghettikart/heap.syms", portsrc_sk_heapsyms, sizeof(portsrc_sk_heapsyms) },
     { "embed/spaghettikart/nso_noextern.h", portsrc_sk_noextern, sizeof(portsrc_sk_noextern) },
     { "embed/spaghettikart/nso-build.sh", portsrc_sk_recipe, sizeof(portsrc_sk_recipe) },
-    { "embed/spaghettikart/patches/spaghettikart.patch", portsrc_sk_patch, sizeof(portsrc_sk_patch) },
-    { "embed/spaghettikart/patches/libultraship.patch", portsrc_sk_lus_patch, sizeof(portsrc_sk_lus_patch) },
     { "embed/nsomod.h", portsrc_api, sizeof(portsrc_api) },
 };
 

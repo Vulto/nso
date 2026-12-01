@@ -41,7 +41,7 @@ int main(void)
     const PortAsset *m = PortGet_ForRepoDir("repos/n64/sm64ex");
     CHECK(m && strcmp(m->id, "sm64") == 0 && m->build == 1);
     CHECK(PortGet_ForModule("ports/N64/sm64", "libsm64mod.so") == m);
-    CHECK(m && strcmp(m->gameUrl, "https://github.com/sm64pc/sm64ex/archive/d7ca2c04364a6dd0dac58b47151e04e26887e6f0.tar.gz") == 0);
+    CHECK(m && strcmp(m->gameUrl, "https://github.com/nso-dev/sm64ex/archive/refs/tags/nso-20261201.tar.gz") == 0);
     CHECK(m && strlen(m->gameSha256) == 64 && strcmp(m->gameBin, "libsm64game.so") == 0);
     CHECK(m && m->romSize == 8388608 && strcmp(m->romSha1, "9bef1128717f958171a4afac3ed78ee2bb4e86ce") == 0);
     CHECK(m && strcmp(m->romDir, "roms/N64") == 0 && m->dataDir && strcmp(m->dataDir, "saves/n64/sm64ex") == 0);
@@ -50,7 +50,7 @@ int main(void)
     const PortAsset *sf = PortGet_ForRepoDir("repos/n64/starship-src");
     CHECK(sf && strcmp(sf->id, "starship") == 0 && sf->build == 1);
     CHECK(PortGet_ForModule("ports/N64/starship", "libstarshipmod.so") == sf);
-    CHECK(sf && strcmp(sf->gameUrl, "https://github.com/HarbourMasters/Starship/archive/3322643f0bbf80d2f8f7e1c0d2c4c578515f6c90.tar.gz") == 0);
+    CHECK(sf && strcmp(sf->gameUrl, "https://github.com/nso-dev/Starship/archive/refs/tags/nso-20261201.tar.gz") == 0);
     CHECK(sf && strlen(sf->gameSha256) == 64 && strcmp(sf->gameBin, "libsf64game.so") == 0);
     CHECK(sf && sf->romSize == 12582912 && strstr(sf->romSha1, "d8b1088520f7c5f81433292a9258c1184afa1457")
           && strstr(sf->romSha1, "09f0d105f476b00efa5303a3ebc42e60a7753b7a"));
@@ -60,7 +60,7 @@ int main(void)
     const PortAsset *mk = PortGet_ForRepoDir("repos/n64/spaghettikart");
     CHECK(mk && strcmp(mk->id, "spaghettikart") == 0 && mk->build == 1);
     CHECK(PortGet_ForModule("ports/N64/spaghettikart", "libspaghettikartmod.so") == mk);
-    CHECK(mk && strcmp(mk->gameUrl, "https://github.com/HarbourMasters/SpaghettiKart/archive/ce0f9358f0505bbdeb76b1aff7a25556cda3fdef.tar.gz") == 0);
+    CHECK(mk && strcmp(mk->gameUrl, "https://github.com/nso-dev/SpaghettiKart/archive/refs/tags/nso-20261201b.tar.gz") == 0);
     CHECK(mk && strlen(mk->gameSha256) == 64 && strcmp(mk->gameBin, "libmk64game.so") == 0);
     CHECK(mk && mk->romSize == 12582912 && strcmp(mk->romSha1, "579c48e211ae952530ffc8738709f078d5dd215e") == 0);
     CHECK(mk && mk->dataDir && strcmp(mk->dataDir, "saves/n64/spaghettikart") == 0);

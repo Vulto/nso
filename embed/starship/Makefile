@@ -1,7 +1,7 @@
 # embed/starship/Makefile - builds build/libstarshipmod.so + build/libsf64game.so
-# (Starship, Star Fox 64) from a Starship tree with NSO's patches applied
-# (patches/, applied by nso-build.sh; a dev checkout carries them as local
-# changes): the port's own CMake build (build-nso, -fPIC) compiles everything,
+# (Starship, Star Fox 64) from a Starship tree that already has the NSO hooks
+# (the nso-dev pin; a dev checkout of upstream would still need those changes):
+# the port's own CMake build (build-nso, -fPIC) compiles everything,
 # then its objects are re-linked here in two libraries:
 #   libsf64game.so   every decompiled C object (the game's variables: a suspend
 #                    point is this library's .data/.bss)

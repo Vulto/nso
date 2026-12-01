@@ -11,12 +11,10 @@ HDRS += src/romid.h src/catpick.h src/portget.h src/portsrc.h src/portset.h
 # built into nso (portsrc.h): the PC Ports tab builds SM64 and Star Fox 64 from them on the user's machine
 HDRS += embed/nsomod.h embed/sm64/Makefile embed/sm64/sm64mod.c embed/sm64/sm64glue.c embed/sm64/reloc.h embed/sm64/nso-build.sh
 HDRS += embed/starship/Makefile embed/starship/starshipmod.cpp embed/starship/addpic.sh embed/starship/nso-build.sh
-HDRS += embed/starship/patches/starship.patch embed/starship/patches/libultraship.patch
 HDRS += embed/spaghettikart/Makefile embed/spaghettikart/spaghettimod.cpp embed/spaghettikart/addpic.sh
 HDRS += embed/spaghettikart/nsoheap.cpp embed/spaghettikart/nsoheap.h embed/spaghettikart/heap.syms
 HDRS += embed/spaghettikart/nso_noextern.h
-HDRS += embed/spaghettikart/nso-build.sh embed/spaghettikart/patches/spaghettikart.patch
-HDRS += embed/spaghettikart/patches/libultraship.patch
+HDRS += embed/spaghettikart/nso-build.sh
 
 ifeq ($(OS),Windows_NT)
 WINCC := $(CC)

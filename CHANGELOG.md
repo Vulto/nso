@@ -4,10 +4,17 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **PC Ports build sources from nso-dev forks.** Getting Super Mario 64,
+  Star Fox 64 and Mario Kart 64 ready now downloads the pinned source
+  from the nso-dev forks (sm64ex tag nso-20261201, Starship tag
+  nso-20261201, SpaghettiKart tag nso-20261201b, and libultraship at the
+  matching pin; Torch stays at HarbourMasters). The NSO hooks those
+  tags already include are no longer applied from in-tree patches.
+
 - **Mario Kart 64: SpaghettiKart as an in-process port.** Like Star Fox
   64: put your Mario Kart 64 (USA) ROM in `roms/N64/`, then A on
   SpaghettiKart in the N64 PC Ports tab builds SpaghettiKart's pinned
-  official source on your machine with NSO's small patches and module
+  nso-dev source on your machine with NSO's module
   (`embed/spaghettikart`), keeping only `libspaghettikartmod.so`,
   `libmk64game.so`, `mk64.o2r` and `spaghetti.o2r` in
   `ports/N64/spaghettikart/`. The Mario Kart 64 card now runs that port

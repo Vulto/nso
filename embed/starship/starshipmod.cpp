@@ -1,7 +1,7 @@
-/* starshipmod.cpp - Star Fox 64 (Starship, HarbourMasters) as an NSO in-process module
- * (embed/nsomod.h). Starship's own objects, built from its official source with NSO's
- * small patches (patches/: the NSO_BUILD switch, and libultraship's frame, audio and pad
- * hooks as weak symbols), are linked here (Makefile) in two libraries, libsf64game.so
+/* starshipmod.cpp - Star Fox 64 (Starship, nso-dev) as an NSO in-process module
+ * (embed/nsomod.h). Starship's own objects, built from the nso-dev pin (the NSO_BUILD
+ * switch, and libultraship's frame, audio and pad hooks as weak symbols, already in
+ * that tree), are linked here (Makefile) in two libraries, libsf64game.so
  * (every decompiled C object: the game's variables) and libstarshipmod.so (libultraship,
  * the port glue and this file). libultraship runs a hidden SDL window of its own; its
  * hooks land in the functions below. A suspend point is the game library's .data/.bss,
@@ -121,7 +121,7 @@ bool ModInit(const NsomodConfig* cfg) {
     if (!M.hostDpy || !M.hostCtx || !M.hostDraw) return false;
     setenv("SHIP_HOME", cfg->data_path, 1);
     {   /* sf64.o2r and starship.o2r: the save folder first, else the module's own folder
-         * (ports/N64/starship, where the Ports tab build puts them; patches/starship.patch) */
+         * (ports/N64/starship, where the Ports tab build puts them) */
         Dl_info di;
         std::string app = cfg->data_path;
         if (dladdr(reinterpret_cast<const void*>(&ModFrame), &di) && di.dli_fname && strchr(di.dli_fname, '/'))

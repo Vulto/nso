@@ -7,7 +7,7 @@
  * ("nso-compat-<id>-linux-x86_64.tar.gz", `make port-assets`). The module runs the official
  * binary. The user's own ROM is found by its SHA-1 under roms/<System>/ and only read, never copied.
  * A "build" port (build = 1: SM64, Star Fox 64, Mario Kart 64) has no official binary: getting it
- * ready downloads the port's official source at a pinned commit (gameUrl / gameSha256), checks the
+ * ready downloads the port's source at a pinned nso-dev tag or commit (gameUrl / gameSha256), checks the
  * tools it needs, builds it with NSO's own module sources and recipe (built into nso, portsrc.h)
  * against the user's ROM, keeps only what the game needs (file and gameBin, plus e.g. Star Fox 64's
  * asset archives, in dir) and deletes the source and the build.
@@ -70,29 +70,31 @@ const PortAsset port_assets[] = {
       "f049617a31d111c24c25e6012e018f50445d57b4518411d2142ab5ee4ca5a6ef",
       "smb-vanilla-linux-x64_0.1.0/smbvanilla",
       "roms/NES", 40976, "ea343f4e445a9050d4b4fbac2c77d0693b1d0922", 0, NULL },
-    /* Super Mario 64: sm64ex (sm64pc) at d7ca2c0, built here with embed/sm64 (libsm64mod.so, NSO's
-     * module, and libsm64game.so, the game with its assets from the user's ROM); the US cart, .z64 */
+    /* Super Mario 64: sm64ex (nso-dev tag nso-20261201, same tree as sm64pc d7ca2c0), built here
+     * with embed/sm64 (libsm64mod.so, NSO's module, and libsm64game.so, the game with its assets
+     * from the user's ROM); the US cart, .z64 */
     { "repos/n64/sm64ex", "sm64", "ports/N64/sm64", "libsm64mod.so",
-      "https://github.com/sm64pc/sm64ex/archive/d7ca2c04364a6dd0dac58b47151e04e26887e6f0.tar.gz",
-      "a69ccba2db0f590a9a3349828f9e6461c16bb1e83797abaa558835292ba0d35d",
+      "https://github.com/nso-dev/sm64ex/archive/refs/tags/nso-20261201.tar.gz",
+      "aa96b3bcd5a4fffddeb053859f78f26b93bca7bef4fb9afeaef83029f4baefb8",
       "libsm64game.so",
       "roms/N64", 8388608, "9bef1128717f958171a4afac3ed78ee2bb4e86ce", 1, "saves/n64/sm64ex" },
-    /* Star Fox 64: Starship (HarbourMasters) at 3322643 with its submodules at their pins, built here
-     * with embed/starship (libstarshipmod.so, NSO's module, and libsf64game.so, the game) plus
-     * sf64.o2r made from the user's ROM and starship.o2r; the US cart, 1.0 or 1.1 (what Starship
-     * supports), .z64 */
+    /* Star Fox 64: Starship (nso-dev tag nso-20261201) with libultraship at 1365f161 (nso-starship)
+     * and Torch at the upstream pin, built here with embed/starship (libstarshipmod.so, NSO's
+     * module, and libsf64game.so, the game) plus sf64.o2r made from the user's ROM and starship.o2r;
+     * the US cart, 1.0 or 1.1 (what Starship supports), .z64 */
     { "repos/n64/starship-src", "starship", "ports/N64/starship", "libstarshipmod.so",
-      "https://github.com/HarbourMasters/Starship/archive/3322643f0bbf80d2f8f7e1c0d2c4c578515f6c90.tar.gz",
-      "c6772a88fff722d4703b073cc07fdda82f7a3f1ce75730cf0a1bf09a0944c264",
+      "https://github.com/nso-dev/Starship/archive/refs/tags/nso-20261201.tar.gz",
+      "5d8f940605fc3749173d67d04ab90c46760c694c8442ff67d423e8cb1c8eed8f",
       "libsf64game.so",
       "roms/N64", 12582912,
       "d8b1088520f7c5f81433292a9258c1184afa1457,09f0d105f476b00efa5303a3ebc42e60a7753b7a", 1, "saves/n64/starship" },
-    /* Mario Kart 64: SpaghettiKart (HarbourMasters) at ce0f935 with libultraship and Torch at its pins,
-     * built here with embed/spaghettikart (libspaghettikartmod.so, NSO's module, and libmk64game.so,
-     * the game) plus mk64.o2r made from the user's ROM and spaghetti.o2r; the US cart, .z64 */
+    /* Mario Kart 64: SpaghettiKart (nso-dev tag nso-20261201b) with libultraship at nso-20261201b
+     * and Torch at the upstream pin, built here with embed/spaghettikart (libspaghettikartmod.so,
+     * NSO's module, and libmk64game.so, the game) plus mk64.o2r made from the user's ROM and
+     * spaghetti.o2r; the US cart, .z64 */
     { "repos/n64/spaghettikart", "spaghettikart", "ports/N64/spaghettikart", "libspaghettikartmod.so",
-      "https://github.com/HarbourMasters/SpaghettiKart/archive/ce0f9358f0505bbdeb76b1aff7a25556cda3fdef.tar.gz",
-      "37a7dc10184d6d02928abc2505b64f6a4f468dc82fa7915ef46d087f9e0d8358",
+      "https://github.com/nso-dev/SpaghettiKart/archive/refs/tags/nso-20261201b.tar.gz",
+      "72ef77436888c9f1b85f09cb37d99d081fcefb2c2e2169992bfb7ec737b9e3f1",
       "libmk64game.so",
       "roms/N64", 12582912, "579c48e211ae952530ffc8738709f078d5dd215e", 1, "saves/n64/spaghettikart" },
 };

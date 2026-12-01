@@ -113,8 +113,8 @@ fast-forward screen as emulated NES games (tap ZL / ZR or Backspace / Insert;
 sm64ex builds it on your machine: NSO first checks the tools the build needs
 (`cc`, `c++`, `make`, `python3`, `hexdump`, `curl`, `tar`, `sha256sum`,
 `sdl2-config`, and the SDL2, OpenGL/GLX, X11 and zlib development headers) and
-names any that are missing; then it downloads sm64ex's official source at a
-pinned commit from its own project (github.com/sm64pc/sm64ex, sha256 checked),
+names any that are missing; then it downloads sm64ex's source at the pinned
+nso-dev tag (github.com/nso-dev/sm64ex, sha256 checked),
 builds it together with NSO's own module (its source is inside `nso`) and the
 assets from your ROM, keeps only `libsm64mod.so` and `libsm64game.so` in
 `ports/N64/sm64/`, and deletes the source and the build. A few minutes; the state
@@ -127,13 +127,13 @@ the Suspend Menu (Home), suspend points, and the rewind / fast-forward screen
 version 1.0 or 1.1 (the ones Starship supports), in `roms/N64/` (any
 subfolder; found by SHA-1, only read), then in the N64 PC Ports tab A on
 Starship builds it on your machine. NSO first checks the tools the build needs
-(`cc`, `c++`, `make`, `cmake`, `ninja`, `git`, `patch`, `pkg-config`, `curl`,
+(`cc`, `c++`, `make`, `cmake`, `ninja`, `git`, `pkg-config`, `curl`,
 `tar`, `sha256sum`, and the SDL2, libzip, nlohmann_json, tinyxml2, spdlog, Ogg,
 Vorbis, OpenGL/GLX, X11 and zlib development files) and names any that are
-missing; then it downloads Starship's official source at a pinned commit from
-its own project (github.com/HarbourMasters/Starship, with libultraship and
-Torch at the commits Starship pins, sha256 checked; Starship's CMake build
-fetches its other libraries itself with git), applies NSO's small patches,
+missing; then it downloads Starship's source at the pinned nso-dev tag
+(github.com/nso-dev/Starship, with libultraship from nso-dev at its pin and
+Torch at the upstream commit Starship pins, sha256 checked; Starship's CMake
+build fetches its other libraries itself with git),
 builds it with NSO's own module (its source is inside `nso`), makes the game's
 asset archive `sf64.o2r` from your ROM with Starship's own extractor (no
 dialog), keeps only `libstarshipmod.so`, `libsf64game.so`, `sf64.o2r` and
@@ -148,9 +148,10 @@ Starship's settings go to `saves/n64/starship/`. In game: the Suspend Menu
 (USA) `.z64` in `roms/N64/` (any subfolder; found by SHA-1, only read), then
 in the N64 PC Ports tab A on SpaghettiKart builds it on your machine the same
 way as Starship: the same tool check (plus `python3`), SpaghettiKart's
-official source at a pinned commit (github.com/HarbourMasters/SpaghettiKart,
-with libultraship and Torch at the commits it pins, sha256 checked), NSO's
-small patches and its own module (source inside `nso`, `embed/spaghettikart`),
+source at the pinned nso-dev tag (github.com/nso-dev/SpaghettiKart, with
+libultraship from nso-dev at its pin and Torch at the upstream commit it
+pins, sha256 checked), and NSO's own module (source inside `nso`,
+`embed/spaghettikart`),
 the asset archives `mk64.o2r` and `spaghetti.o2r` made from your ROM with
 SpaghettiKart's own extractor; only `libspaghettikartmod.so`, `libmk64game.so`,
 `mk64.o2r` and `spaghetti.o2r` stay in `ports/N64/spaghettikart/`, the source
