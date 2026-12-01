@@ -55,12 +55,6 @@ static bool Status_TabShown(int t) {
 #ifndef STATUS_DECOMPS_TAB
     if (t == STATUS_TAB_DECOMPS) return false;
 #endif
-#if defined(NSO_RELEASE) && !defined(NSO_SHOW_ALL_SYSTEMS)
-    /* N64 in a release build has PC ports only (no N64 core): their tab and the box art scraper,
-     * no Statistics (its Recompilation / Native counts are hidden in release) */
-    if (strcmp(ActiveSystem()->platform->id, "n64") == 0)
-        return t == STATUS_TAB_EMU || (t == STATUS_TAB_PORTS && statusPortN > 0);
-#endif
     if (t == STATUS_TAB_PORTS) return statusPortN > 0;   /* none (Mega Drive): no tab */
     return t >= 0 && t < STATUS_TAB_COUNT;
 }
@@ -130,7 +124,7 @@ static void Status_Open(void) {
     statusPortTop = 0;
     Status_PortsRefresh();
     statusPortNeedRefresh = 0;
-    if (!Status_TabShown(statusTab)) statusTab = Status_TabShown(STATUS_TAB_PORTS) ? STATUS_TAB_PORTS : STATUS_TAB_EMU;   /* release N64 */
+    if (!Status_TabShown(statusTab)) statusTab = Status_TabShown(STATUS_TAB_PORTS) ? STATUS_TAB_PORTS : STATUS_TAB_EMU;   /* a hidden tab */
     memset(statusCounts, 0, sizeof(statusCounts));
     const System *sys = ActiveSystem();
     statusSystemName = sys->platform->name ? sys->platform->name : "";
