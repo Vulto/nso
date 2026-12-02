@@ -8,11 +8,10 @@
  * track, cameras) in C++ heap objects: the game library's allocations come from nsoheap.cpp's
  * region, so the library's memory and that region are the whole race, kept per frame for NSO's
  * rewind (nsomod_snapshot, below). Fast forward and rewind draw one picture per game update
- * (nsomod_skip_interp). The original game has no Rumble Pak support, so no nsomod_rumble. The Ports tab builds it on the user's machine (nso-build.sh,
+ * (nsomod_skip_interp). The original game has no Rumble Pak support; NSO adds its own (src/port/NsoRumble.h events, nsomod_rumble). The Ports tab builds it on the user's machine (nso-build.sh,
  * src/portsrc.h); `make install` does it in a dev tree. */
 #include <embed/nsomod.h>
 
-#include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <elf.h>
 #include <fcntl.h>
@@ -41,16 +40,8 @@
 #include <libultraship.h>
 #include <fast/interpreter.h>   /* GetInterpreter(): port/Engine.h */
 
-/* X11's headers #define None (libultraship has an enum of that name), so the four
- * GLX calls this file needs are declared by hand. */
-typedef struct _XDisplay Display;
-typedef unsigned long GLXDrawable;
-typedef struct __GLXcontextRec* GLXContext;
 extern "C" {
-Display* glXGetCurrentDisplay(void);
-GLXDrawable glXGetCurrentDrawable(void);
-GLXContext glXGetCurrentContext(void);
-int glXMakeCurrent(Display* dpy, GLXDrawable drawable, GLXContext ctx);
+bool gfx_nso_frame_texture(uint32_t* tex, int* width, int* height, bool* flipY);   /* NSO libultraship patch */
 void CM_RequestReset(void);   /* port/Game.cpp (port/Game.h: C linkage) */
 void gfx_texture_cache_clear(void);   /* libultraship fast/interpreter.h */
 void gfx_texture_cache_prune_changed(bool (*restored)(const void* p));   /* NSO libultraship patch: drop the cached textures whose rewound source changed */
@@ -59,37 +50,24 @@ void NsoGameInit();   /* port/Game.cpp (patches/spaghettikart.patch): main() up 
 void push_frame();    /* port/Game.cpp: one game update, drawn once per interpolated picture */
 
 namespace {
-constexpr int kW = 640, kH = 480;
+constexpr int kW = 320, kH = 240;   /* the native N64 frame (NsomodApi fb_w/fb_h); NSO scales it */
 constexpr int kInRate = 26800, kHostRate = 48000;   /* SpaghettiKart's audio rate (port/Engine.cpp) */
 constexpr size_t kAudioCap = 32768;
 
 struct Mod {
     std::array<uint8_t, kW * kH * 3> rgb{};
-    std::deque<std::array<uint8_t, kW * kH * 3>> pics;   /* interpolated presents of one game update */
 
     std::deque<std::array<int16_t, 2>> audio;
     std::mutex audioMutex;
     double audioPos = 0.0;
-    NsomodInput in{};
-    SDL_Window* win = nullptr;
-    SDL_GLContext ctx = nullptr;
-    Display* hostDpy = nullptr;
-    GLXDrawable hostDraw = 0;
-    GLXContext hostCtx = nullptr;
+    NsomodInput pads[4]{};   /* players 1-4 (nsomod_input_pads; frame()'s argument is player 1) */
+    int padCount = 0;        /* how many nsomod_input_pads gave; 0 = a host without it */
+    double dt = 0.0;         /* nsomod_frame_dt: the real time the next frame() covers; 0 = none given */
+    uint32_t hostW = 640, hostH = 480, refresh = 60;   /* nsomod_host_size / nsomod_set_target: the NSO window */
     bool live = false;
     std::string path;
 } M;
 
-bool HostRestore() {
-    return M.hostDpy && M.hostCtx && M.hostDraw && glXMakeCurrent(M.hostDpy, M.hostDraw, M.hostCtx) != 0;
-}
-void GameCurrent() {
-    if (M.win && M.ctx) SDL_GL_MakeCurrent(M.win, M.ctx);
-}
-void GameRelease() {
-    SDL_GL_MakeCurrent(nullptr, nullptr);
-    HostRestore();
-}
 void AudioClear() {
     std::lock_guard<std::mutex> lock(M.audioMutex);
     M.audio.clear();
@@ -101,26 +79,40 @@ void AudioClear() {
  * would make the game depend on timing, and a rewind or fast forward would replay differently; so
  * the count is what the game made minus what 30 updates a second play (26800 Hz), kept in the game's
  * heap region so that rewind takes it back with the race. */
-struct AudioClock { int64_t made, updates; };
+/* M2: the game runs at the FPS setting (real frames, no interpolation), so the clock also keeps
+ * the game time in seconds (sum of 1/fps per update); rewind takes it back like the rest. */
+struct AudioClock { int64_t made, updates; double seconds; int64_t soundFrames; };
 AudioClock* gAudioClock = nullptr;
 AudioClock gAudioClockFallback{};
 
 NsomodFrame ModFrame(const NsomodInput* in);
+extern "C" void NsoLusHostSize(uint32_t* width, uint32_t* height);   /* below: the render size */
+
+/* Rumble (SpaghettiKart src/port/NsoRumble.h events): per driver 0-3, the strongest pulse still running. */
+struct RumblePulse { float level, left; };
+RumblePulse gRumble[4];
+
+extern "C" s32 gModeSelection;   /* the game library (main.c) */
+/* The game rate: SpaghettiKart's FPS setting (NSO's FPS slider), at least the game's own 30, at most
+ * the display's refresh rate; Time Trials stays at 30 so ghosts and records match the original game. */
+static uint32_t TargetFps() {
+    int fps = CVarGetInteger("gInterpolationFPS", 30);
+    if (fps < 30) fps = 30;
+    if (M.refresh >= 30 && uint32_t(fps) > M.refresh) fps = int(M.refresh);
+    if (fps > 360) fps = 360;
+    if (gModeSelection == 1 /* TIME_TRIALS, defines.h */) fps = 30;
+    return uint32_t(fps);
+}
 
 bool ModInit(const NsomodConfig* cfg) {
     if (!cfg || !cfg->data_path || !cfg->data_path[0]) return false;
     if (M.live) {   /* back from Game Selection (keep_loaded): the session is still there */
         if (M.path != cfg->data_path) return false;
-        M.hostDpy = glXGetCurrentDisplay();
-        M.hostDraw = glXGetCurrentDrawable();
-        M.hostCtx = glXGetCurrentContext();
         AudioClear();   /* sound of before the pause */
-        return HostRestore();
+        return true;
     }
-    M.hostDpy = glXGetCurrentDisplay();
-    M.hostDraw = glXGetCurrentDrawable();
-    M.hostCtx = glXGetCurrentContext();
-    if (!M.hostDpy || !M.hostCtx || !M.hostDraw) return false;
+    /* ABI 3: Fast3D draws in the host's GL context (current now and at every frame()), into a
+     * texture of its own (nsomod_frame_texture); no window, no context switch, no readback. */
     setenv("SHIP_HOME", cfg->data_path, 1);
     {   /* mk64.o2r and spaghetti.o2r: the save folder first, else the module's own folder
          * (ports/N64/spaghettikart, where the Ports tab build puts them; patches/) */
@@ -138,17 +130,13 @@ bool ModInit(const NsomodConfig* cfg) {
         gAudioClock = p ? static_cast<AudioClock*>(p) : &gAudioClockFallback;
     }
     NsoGameInit();   /* GameEngine::Create() (window, assets, audio thread), then the game's boot */
-    M.win = SDL_GL_GetCurrentWindow();
-    M.ctx = SDL_GL_GetCurrentContext();
-    if (!M.win || !M.ctx) { HostRestore(); return false; }
-    GameRelease();
     M.path = cfg->data_path;
     M.live = true;
     return true;
 }
 
 bool gDidLogic = true;
-int gSkipInterp = 0;   /* nsomod_skip_interp */
+[[maybe_unused]] int gSkipInterp = 0;   /* nsomod_skip_interp */
 
 bool TexRestored(const void* p);   /* below: an address a rewind brings back */
 bool gTexClear = false;   /* after a rewind: textures the game writes (kart sprites...) may be older in memory
@@ -156,43 +144,31 @@ bool gTexClear = false;   /* after a rewind: textures the game writes (kart spri
                            * unchanged stays as imported, so the picture matches the first time through) */
 
 NsomodFrame ModFrame(const NsomodInput* in) {
-    M.in = in ? *in : NsomodInput{};
+    M.pads[0] = in ? *in : NsomodInput{};
+    if (M.padCount == 0) for (int i = 1; i < 4; i++) M.pads[i] = NsomodInput{};
     gDidLogic = false;
     if (M.live) {
-        if (M.pics.empty()) {
-            /* NSO rewind / fast forward: one game update per call, drawn once (the game's own 30
-             * a second for this frame only, not saved, which also skips the interpolation
-             * recording), so fast forward is 4x at every FPS setting. */
-            const bool once = gSkipInterp != 0;
-            const int fps = CVarGetInteger("gInterpolationFPS", 30), match = CVarGetInteger("gMatchRefreshRate", 0);
-            if (once) {
-                CVarSetInteger("gInterpolationFPS", 30);
-                if (match) CVarSetInteger("gMatchRefreshRate", 0);
-            }
-            GameCurrent();
-            if (gTexClear) {
-                gfx_texture_cache_prune_changed(TexRestored);
-                gTexClear = false;
-            }
-            WindowIsRunning();
-            gAudioClock->updates++;
-            push_frame();   /* may capture several interpolated pictures into M.pics */
-            GameRelease();
-            if (once) {
-                CVarSetInteger("gInterpolationFPS", fps);
-                if (match) CVarSetInteger("gMatchRefreshRate", match);
-                while (M.pics.size() > 1) M.pics.pop_front();   /* only the update's last picture */
-            }
-            gDidLogic = true;
+        if (gTexClear) {
+            gfx_texture_cache_prune_changed(TexRestored);
+            gTexClear = false;
         }
-        if (!M.pics.empty()) {
-            M.rgb = M.pics.front();
-            M.pics.pop_front();
+        gAudioClock->updates++;
+        /* nsomod_frame_dt above the game's 30; at 30 its original fixed step (port/Engine.cpp, main.c) */
+        const double dt = (TargetFps() > 30 && M.dt > 0.0) ? M.dt : 1.0 / double(TargetFps());
+        gAudioClock->seconds += dt;
+        for (auto& r : gRumble) {   /* the pulses of the last frame run out in game time */
+            r.left -= float(dt);
+            if (r.left <= 0.0f) r = {};
         }
+        push_frame();   /* one game frame, drawn once into the module's texture */
+        gDidLogic = true;
     }
-    return { M.rgb.data(), kW, kH };
+    /* The picture is nsomod_frame_texture's (black here for a host without it); its aspect is the
+     * render size's: 4:3, or the window's own with gNsoWidescreen (PORT_CONTRACT.md 3). */
+    uint32_t rw = 0, rh = 0;
+    NsoLusHostSize(&rw, &rh);
+    return { M.rgb.data(), kW, kH, int(rw), int(rh) };
 }
-
 size_t ModAudioPull(int16_t* out, size_t max) {
     std::lock_guard<std::mutex> lock(M.audioMutex);
     size_t n = 0;
@@ -614,7 +590,6 @@ bool SnapLoad(const void* buf) {
         CM_RequestReset();
     }
     if (heapOk) GfxBack(t.run, t.seq);
-    M.pics.clear();
     gTexClear = true;
     std::lock_guard<std::mutex> lock(M.audioMutex);   /* the newer position's sound */
     M.audio.clear();
@@ -633,7 +608,6 @@ void ModShutdown() {
     CM_RequestReset();
     RwStop();
     GfxForget();
-    M.pics.clear();
     AudioClear();
 }
 
@@ -669,17 +643,18 @@ extern "C" __attribute__((visibility("default"))) double nsomod_present_fps(void
     /* What SpaghettiKart really draws per game update (30 a second): the FPS setting, capped at
      * the display's refresh rate while its vsync setting is on (GameEngine::GetInterpolationFPS),
      * in steps of 30. */
-    if (!M.live) return 30.0;
-    const unsigned v = GameEngine::GetInterpolationFPS();
-    return v <= 30 ? 30.0 : 30.0 * double((v + 29) / 30);
+    return M.live ? double(TargetFps()) : 30.0;   /* M2: one real game frame per picture, no interpolation */
 }
+/* ABI 3 has no interpolation: every frame() is a game frame. nsomod_did_logic / will_logic / skip_interp are no
+ * longer exported (NSO treats willLogic / skipInterp as optional); kept for reference. */
+#if 0
 extern "C" __attribute__((visibility("default"))) bool nsomod_did_logic(void) { return gDidLogic; }
-extern "C" __attribute__((visibility("default"))) bool nsomod_will_logic(void) { return M.pics.empty(); }
+extern "C" __attribute__((visibility("default"))) bool nsomod_will_logic(void) { return true; }
 extern "C" __attribute__((visibility("default"))) void nsomod_skip_interp(bool on)
 {
-    gSkipInterp = on ? 1 : 0;
-    if (on) M.pics.clear();   /* leftover interpolated presents would delay logic frames */
+    gSkipInterp = on ? 1 : 0;   /* no interpolation in ABI 3: every frame() is a game frame */
 }
+#endif
 
 /* libultraship hooks (weak references in the patched tree) */
 static void CaptureRgb(std::array<uint8_t, kW * kH * 3>& dst, const uint8_t* rgba, int width, int height)
@@ -700,15 +675,14 @@ extern "C" void NsoLusCaptureFrame(const uint8_t* rgba, int width, int height) {
     if (!rgba || width <= 0 || height <= 0) return;
     std::array<uint8_t, kW * kH * 3> pic{};
     CaptureRgb(pic, rgba, width, height);
-    M.rgb = pic;
-    M.pics.push_back(pic);
+    M.rgb = pic;   /* ABI 2 path only (unused in NSO mode: no SDL window captures) */
 }
 
 /* The game's clock (osGetCount: sound randomness, frame time, Controller Pak ids; osGetTime: the
  * profiler; heap.syms points the game library's calls here) counts game updates, 30 a second,
  * instead of real time, so a rewound or fast-forwarded stretch plays out exactly as the first time. */
 extern "C" __attribute__((visibility("default"))) uint64_t __wrap_osGetTime(void) {
-    return 0x100000 + uint64_t(gAudioClock ? gAudioClock->updates : 0) * (46875000 / 30);
+    return 0x100000 + uint64_t((gAudioClock ? gAudioClock->seconds : 0.0) * 46875000.0);
 }
 extern "C" __attribute__((visibility("default"))) uint32_t __wrap_osGetCount(void) { return uint32_t(__wrap_osGetTime()); }
 
@@ -716,13 +690,13 @@ extern "C" __attribute__((visibility("default"))) uint32_t __wrap_osGetCount(voi
  * count of every picture drawn, so a rewound or fast-forwarded stretch draws the same noise. */
 extern "C" bool NsoLusNoiseFrame(uint32_t* frame) {
     if (!frame || !gAudioClock) return false;
-    *frame = uint32_t(gAudioClock->updates) * 16u + uint32_t(M.pics.size() & 15);
+    *frame = uint32_t(gAudioClock->updates) * 16u;
     return true;
 }
 
 extern "C" int NsoLusAudioBuffered(void) {
     if (!gAudioClock) return 0;
-    const int64_t left = gAudioClock->made - gAudioClock->updates * kInRate / 30;
+    const int64_t left = gAudioClock->made - int64_t(gAudioClock->seconds * kInRate);
     return int(std::clamp<int64_t>(left, 0, 1 << 20));
 }
 
@@ -742,9 +716,16 @@ extern "C" bool NsoLusCaptureAudio(const uint8_t* bytes, size_t length) {
     return true;
 }
 
-extern "C" bool NsoLusWriteControllerInput(OSContPad* pad) {
-    if (!pad) return false;
-    const NsomodInput& p = M.in;
+static void WritePad(OSContPad* pad, const NsomodInput& p);
+extern "C" bool NsoLusWriteControllerInput(OSContPad* pads) {   /* the array of MAXCONTROLLERS (4) */
+    if (!pads) return false;
+    for (int i = 0; i < 4; i++) WritePad(&pads[i], M.pads[i]);
+    return true;
+}
+/* Controllers 1-4 plugged in (libultraship os.cpp osContInit hook): 2-4 players can be chosen; a
+ * player without a pad simply does not move. */
+extern "C" uint8_t NsoLusControllerBits(void) { return 0x0F; }
+static void WritePad(OSContPad* pad, const NsomodInput& p) {
     auto axis = [](float v, bool neg, bool pos) -> int8_t {
         if (v > 0.15f || v < -0.15f) return int8_t(std::clamp(v * 80.0f, -80.0f, 80.0f));
         return int8_t(pos ? 80 : neg ? -80 : 0);
@@ -757,5 +738,87 @@ extern "C" bool NsoLusWriteControllerInput(OSContPad* pad) {
                            (p.rx < -0.5f ? L_CBUTTONS : 0) | (p.rx > 0.5f ? R_CBUTTONS : 0));
     pad->stick_x = analog ? axis(p.lx, false, false) : axis(0, p.left, p.right);
     pad->stick_y = analog ? axis(-p.ly, false, false) : axis(0, p.down, p.up);   /* N64 y is up */
+}
+extern "C" __attribute__((visibility("default"))) void nsomod_input_pads(const NsomodInput* pads, int count) {
+    if (!pads || count <= 0) return;
+    if (count > 4) count = 4;
+    for (int i = 0; i < 4; i++) M.pads[i] = i < count ? pads[i] : NsomodInput{};
+    M.padCount = count;
+}
+
+/* ---- ABI 3 (embed/nsomod.h): the picture as a texture in the host's GL context ---- */
+extern "C" __attribute__((visibility("default"))) bool nsomod_frame_texture(NsomodTexture* out) {
+    if (!out || !M.live) return false;
+    uint32_t id = 0;
+    int w = 0, h = 0;
+    bool flip = false;
+    if (!gfx_nso_frame_texture(&id, &w, &h, &flip)) return false;
+    out->id = id;
+    out->width = w;
+    out->height = h;
+    out->flip_y = flip;
     return true;
 }
+extern "C" __attribute__((visibility("default"))) void nsomod_set_target(int width, int height, int refresh_hz) {
+    if (width > 0 && height > 0) { M.hostW = uint32_t(width); M.hostH = uint32_t(height); }
+    if (refresh_hz > 0) M.refresh = uint32_t(refresh_hz);
+}
+extern "C" __attribute__((visibility("default"))) void nsomod_host_size(int w, int h) {
+    if (w > 0 && h > 0) { M.hostW = uint32_t(w); M.hostH = uint32_t(h); }
+}
+/* libultraship's NSO window backend (gfx_nso.cpp) asks these. The render size: the largest picture
+ * at the game's aspect that fits the NSO window (never bigger: detail only, NSO scales it). 4:3 by
+ * default; with the widescreen setting (gNsoWidescreen) the window's own aspect, so NSO fills the
+ * window without bars, never wider than it. No letterbox here: the texture is the picture. */
+extern "C" void NsoLusHostSize(uint32_t* width, uint32_t* height) {
+    uint32_t w = M.hostW ? M.hostW : 640, h = M.hostH ? M.hostH : 480;
+    /* The aspect: an exact ratio from the resolution settings (gAdvancedResolution.AspectRatioX/Y,
+     * NSO offers only ratios up to the window's), else the window's own with gNsoWidescreen (NSO
+     * writes it from its settings page), else the native 4:3. Never wider than the window. */
+    double ax = CVarGetFloat("gAdvancedResolution.AspectRatioX", 0.0f), ay = CVarGetFloat("gAdvancedResolution.AspectRatioY", 0.0f);
+    if (!(ax > 0.0 && ay > 0.0)) {
+        if (CVarGetInteger("gNsoWidescreen", 0)) { ax = w; ay = h; }
+        else { ax = 4.0; ay = 3.0; }
+    }
+    if (double(w) * ay > double(h) * ax) w = uint32_t(double(h) * ax / ay + 0.5);   /* window wider: full height */
+    else h = uint32_t(double(w) * ay / ax + 0.5);                                   /* narrower: full width */
+    if (h < 240) { w = (w * 240 + h / 2) / (h ? h : 1); h = 240; }   /* at least the native 240 lines, same aspect */
+    *width = w;
+    *height = h;
+}
+extern "C" uint32_t NsoLusRefreshRate(void) { return M.refresh; }
+/* NSO calls this before every frame(): the real time that frame covers (<= 0.1 s). */
+extern "C" __attribute__((visibility("default"))) void nsomod_frame_dt(double seconds) {
+    M.dt = (seconds > 0.0) ? std::min(seconds, 0.1) : 0.0;
+}
+extern "C" double NsoLusFrameDt(void) { return M.dt; }   /* SpaghettiKart port/Engine.cpp */
+/* nsomod_raylib_version: in nsorlver.c, because raylib.h's Image clashes with the game's own. */
+#if 0
+#if __has_include(<raylib.h>)
+#include <raylib.h>
+#define NSO_MK64_RAYLIB_VERSION RAYLIB_VERSION
+#else
+#define NSO_MK64_RAYLIB_VERSION "none"
+#endif
+extern "C" __attribute__((visibility("default"))) const char* nsomod_raylib_version(void) { return NSO_MK64_RAYLIB_VERSION; }
+#endif
+extern "C" __attribute__((visibility("default"))) void NsoRumbleEvent(int32_t playerId, float level, float seconds) {
+    if (playerId < 0 || playerId >= 4 || level <= 0.0f || seconds <= 0.0f) return;
+    RumblePulse& r = gRumble[playerId];
+    if (level >= r.level || r.left <= 0.0f) r = { std::min(level, 1.0f), seconds };
+    else r.left = std::max(r.left, std::min(seconds, 0.1f));   /* a weaker event keeps the strong one going briefly */
+}
+extern "C" __attribute__((visibility("default"))) float nsomod_rumble(void) { return gRumble[0].left > 0.0f ? gRumble[0].level : 0.0f; }
+extern "C" __attribute__((visibility("default"))) float nsomod_rumble_pad(int pad) {
+    return (pad >= 0 && pad < 4 && gRumble[pad].left > 0.0f) ? gRumble[pad].level : 0.0f;
+}
+/* SpaghettiKart's port/Game.cpp push_frame (NSO patch): sound frames due now, 30 per second of game time. */
+extern "C" int NsoLusAudioFramesDue(void) {
+    if (!gAudioClock) return 1;
+    const int64_t want = int64_t(gAudioClock->seconds * 30.0 + 1e-6);
+    const int64_t due = std::clamp<int64_t>(want - gAudioClock->soundFrames, 0, 4);
+    gAudioClock->soundFrames = want;
+    return int(due);
+}
+/* SpaghettiKart's port/Engine.cpp (NSO patch): the real game rate; logic scales by 30 / it. */
+extern "C" int NsoLusTargetFPS(void) { return M.live ? int(TargetFps()) : 30; }

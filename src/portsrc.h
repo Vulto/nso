@@ -95,6 +95,9 @@ static const unsigned char portsrc_sk_heapsyms[] = {
 static const unsigned char portsrc_sk_noextern[] = {
 #embed "../embed/spaghettikart/nso_noextern.h"
 };
+static const unsigned char portsrc_sk_rlver[] = {
+#embed "../embed/spaghettikart/nsorlver.c"
+};
 static const unsigned char portsrc_sk_recipe[] = {
 #embed "../embed/spaghettikart/nso-build.sh"
 };
@@ -106,6 +109,7 @@ static const PortSrcFile portsrc_spaghettikart[] = {
     { "embed/spaghettikart/nsoheap.h", portsrc_sk_heaph, sizeof(portsrc_sk_heaph) },
     { "embed/spaghettikart/heap.syms", portsrc_sk_heapsyms, sizeof(portsrc_sk_heapsyms) },
     { "embed/spaghettikart/nso_noextern.h", portsrc_sk_noextern, sizeof(portsrc_sk_noextern) },
+    { "embed/spaghettikart/nsorlver.c", portsrc_sk_rlver, sizeof(portsrc_sk_rlver) },
     { "embed/spaghettikart/nso-build.sh", portsrc_sk_recipe, sizeof(portsrc_sk_recipe) },
     { "embed/nsomod.h", portsrc_api, sizeof(portsrc_api) },
 };
