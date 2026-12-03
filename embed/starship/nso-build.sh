@@ -5,13 +5,13 @@
 # into memory), $jobs, and the helpers have/chk/fetch. nso_need adds missing tools to $need;
 # nso_build leaves $outs in $tmp/out.
 #
-# libultraship comes from nso-dev at the nso-starship pin (the NSO hooks are already in that tree);
+# libultraship comes from nso-dev at tag nso-20261201c (nso-starship; the NSO hooks are already in that tree);
 # Torch stays at HarbourMasters at the commit Starship pins. Starship's CMake build fetches its
 # other libraries itself (git) at the commits it pins. sf64.o2r (the game's assets) is made from
 # the ROM by Starship's own ExtractAssets (Torch), starship.o2r by its GeneratePortO2R.
 outs='sf64.o2r starship.o2r libsf64game.so libstarshipmod.so'   # installed in this order: the module last
-lus_url=https://github.com/nso-dev/libultraship/archive/1365f161964874e2b1e3edfd000d024d7370aee9.tar.gz
-lus_sha=9ffff7f5ac34850fa0937fac7a831cb10a032234329cfb7ca5fcd450e4700f6e
+lus_url=https://github.com/nso-dev/libultraship/archive/refs/tags/nso-20261201c.tar.gz
+lus_sha=375324489c1e5240f7fd9d2e812ca6e0f779b4647329e43f25eb86586cf5cca8
 torch_url=https://github.com/HarbourMasters/Torch/archive/cd92cc0f161c5e79e36f5dda0d0029edd3fc8d50.tar.gz
 torch_sha=060c1456811196b7069fe4a4455b234d05968970f43ce2917954465df0b88af1
 # dr_libs at the commit Starship's CMakeLists pins, as one archive: CMake's own git clone of it also

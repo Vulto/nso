@@ -97,7 +97,7 @@ static NsomodFrame mm3_frame(const NsomodInput *p1) {
             M.rgb[i * 3 + 2] = (uint8_t)px[i];
         }
     }
-    return (NsomodFrame){ M.rgb, FB_W, FB_H };
+    return (NsomodFrame){ M.rgb, FB_W, FB_H, 0, 0 };
 }
 
 static size_t mm3_audio_pull(int16_t *out, size_t max) {

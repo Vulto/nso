@@ -78,7 +78,7 @@ const PortAsset port_assets[] = {
       "aa96b3bcd5a4fffddeb053859f78f26b93bca7bef4fb9afeaef83029f4baefb8",
       "libsm64game.so",
       "roms/N64", 8388608, "9bef1128717f958171a4afac3ed78ee2bb4e86ce", 1, "saves/n64/sm64ex" },
-    /* Star Fox 64: Starship (nso-dev tag nso-20261201) with libultraship at 1365f161 (nso-starship)
+    /* Star Fox 64: Starship (nso-dev tag nso-20261201) with libultraship at tag nso-20261201c (nso-starship)
      * and Torch at the upstream pin, built here with embed/starship (libstarshipmod.so, NSO's
      * module, and libsf64game.so, the game) plus sf64.o2r made from the user's ROM and starship.o2r;
      * the US cart, 1.0 or 1.1 (what Starship supports), .z64 */

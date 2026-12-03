@@ -60,7 +60,7 @@ int main(void)
     const PortAsset *mk = PortGet_ForRepoDir("repos/n64/spaghettikart");
     CHECK(mk && strcmp(mk->id, "spaghettikart") == 0 && mk->build == 1);
     CHECK(PortGet_ForModule("ports/N64/spaghettikart", "libspaghettikartmod.so") == mk);
-    CHECK(mk && strcmp(mk->gameUrl, "https://github.com/nso-dev/SpaghettiKart/archive/refs/tags/nso-20261201b.tar.gz") == 0);
+    CHECK(mk && strcmp(mk->gameUrl, "https://github.com/nso-dev/SpaghettiKart/archive/refs/tags/nso-mk64-m2c.tar.gz") == 0);
     CHECK(mk && strlen(mk->gameSha256) == 64 && strcmp(mk->gameBin, "libmk64game.so") == 0);
     CHECK(mk && mk->romSize == 12582912 && strcmp(mk->romSha1, "579c48e211ae952530ffc8738709f078d5dd215e") == 0);
     CHECK(mk && mk->dataDir && strcmp(mk->dataDir, "saves/n64/spaghettikart") == 0);

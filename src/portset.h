@@ -30,6 +30,11 @@ enum {
 #define PORTSET_NEED_VRES   2   /* that, and vertical-resolution toggle */
 #define PORTSET_NEED_PP     3   /* that, and pixel-perfect */
 #define PORTSET_NEED_CUSTOM 4   /* aspect preset is Custom */
+#define PORTSET_NEED_GAME_FPS 5 /* the running module exports nsomod_game_fps */
+
+/* Saved like the other port settings (the port's CVars). Off by default. The name matches
+ * SpaghettiKart's existing gNsoShowFps key so a toggle here is the same setting. */
+#define PORTSET_CVAR_GAME_FPS "gNsoShowFps"
 
 typedef struct PortsetItem {
     int type;
@@ -50,6 +55,10 @@ typedef struct PortsetTable {
     int title;              /* StrId, e.g. "Starship settings" */
     const PortsetItem *items;
     int nitems;
+    /* The port's own widescreen switch, NULL = none: on while the aspect setting (Force aspect
+     * ratio) is wider than 4:3, which Portset_SetWindow keeps at or below the window's aspect
+     * (Portset_SyncWide; SpaghettiKart's gNsoWidescreen, docs/PORT_CONTRACT.md 3). */
+    const char *wideCvar;
 } PortsetTable;
 
 typedef int (*PortsetGetInt)(const char *name, int def);
@@ -67,12 +76,84 @@ static const int portsetFpsLab[] = {
 static const int portsetMsaaVal[] = { 1, 2, 4, 8 };
 static const int portsetFilterVal[] = { 0, 1, 2 };
 static const int portsetFilterLab[] = { S_PORTSET_FILT_3P, S_PORTSET_FILT_LIN, S_PORTSET_FILT_NONE };
+/* Old fixed aspect list (always offered 21:9, whatever the window), kept for reference:
 static const int portsetAspectLab[] = {
     S_PORTSET_ASP_OFF, S_PORTSET_ASP_CUSTOM, S_PORTSET_ASP_43, S_PORTSET_ASP_169,
     S_PORTSET_ASP_53, S_PORTSET_ASP_1610, S_PORTSET_ASP_219
 };
 static const float portsetAspectX[] = { 0.f, 12.f, 4.f, 16.f, 5.f, 16.f, 21.f };
 static const float portsetAspectY[] = { 0.f, 9.f,  3.f,  9.f,  3.f, 10.f,  9.f };
+*/
+
+/* Aspect options (docs/PORT_CONTRACT.md): Off, Custom, then the known ratios that are at or
+ * below the NSO window's own aspect, then the window's own ratio if none of them is it (a
+ * 1920x1080 window offers 4:3 .. 16:9 and no 21:9; 21:9 shows up only in a 21:9 window).
+ * Portset_SetWindow(w, h) rebuilds this when a port starts and when the window is resized;
+ * before any window is known only 4:3 (the native N64 picture) is offered. */
+typedef struct { float x, y; int label; } PortsetAspect;   /* label < 0: shown as "x:y" */
+static const PortsetAspect portsetAspectKnown[] = {        /* candidates, not the offered list */
+    { 4.f, 3.f, S_PORTSET_ASP_43 }, { 16.f, 9.f, S_PORTSET_ASP_169 }, { 5.f, 3.f, S_PORTSET_ASP_53 },
+    { 16.f, 10.f, S_PORTSET_ASP_1610 }, { 21.f, 9.f, S_PORTSET_ASP_219 },
+};
+#define PORTSET_ASPECT_KNOWN ((int)(sizeof(portsetAspectKnown) / sizeof(portsetAspectKnown[0])))
+#define PORTSET_ASPECT_MAX (2 + PORTSET_ASPECT_KNOWN + 1)
+static PortsetAspect portsetAsp[PORTSET_ASPECT_MAX];
+static int portsetAspN;
+static float portsetWinAspect;   /* NSO window w / h; 0 = not known yet */
+static bool portsetHasGameFps;   /* the running module exports nsomod_game_fps (Embed_BindPort) */
+
+/* The settings page can know this cheaply: the port is already running when the page is open. */
+static inline void Portset_SetGameFps(bool offered) { portsetHasGameFps = offered; }
+static inline bool Portset_HasGameFps(void) { return portsetHasGameFps; }
+
+static inline float Portset_AspectCap(void)
+{
+    return portsetWinAspect > 0.f ? portsetWinAspect : 4.f / 3.f;
+}
+
+static inline int Portset_Gcd(int a, int b)
+{
+    while (b) { int t = a % b; a = b; b = t; }
+    return a;
+}
+
+static inline void Portset_SetWindow(int w, int h)
+{
+    const float eps = 0.01f;
+    int n = 0;
+    portsetWinAspect = (w > 0 && h > 0) ? (float)w / (float)h : 0.f;
+    float cap = Portset_AspectCap();
+    portsetAsp[n++] = (PortsetAspect){ 0.f, 0.f, S_PORTSET_ASP_OFF };
+    portsetAsp[n++] = (PortsetAspect){ 12.f, 9.f, S_PORTSET_ASP_CUSTOM };
+    bool hasWin = false;
+    for (int i = 0; i < PORTSET_ASPECT_KNOWN; i++) {
+        float r = portsetAspectKnown[i].x / portsetAspectKnown[i].y;
+        if (r > cap + eps) continue;
+        portsetAsp[n++] = portsetAspectKnown[i];
+        if (fabsf(r - cap) <= eps) hasWin = true;
+    }
+    if (portsetWinAspect > 0.f && !hasWin) {
+        int g = Portset_Gcd(w, h);
+        portsetAsp[n++] = (PortsetAspect){ (float)(w / g), (float)(h / g), -1 };
+    }
+    portsetAspN = n;
+}
+
+static inline int Portset_AspectCount(void)
+{
+    if (portsetAspN == 0) Portset_SetWindow(0, 0);
+    return portsetAspN;
+}
+
+/* Starship's HUD aspect choices (Expand, Custom, 4:3, 16:9, 5:3, 8:5, 21:9) */
+static const int portsetHudXY[][2] = { { 0, 0 }, { 1, 1 }, { 4, 3 }, { 16, 9 }, { 5, 3 }, { 8, 5 }, { 21, 9 } };
+
+/* The HUD choice i is offered if it is Expand / Custom or at or below the window's aspect. */
+static inline bool Portset_HudAspectOffered(int i)
+{
+    if (i < 2 || i > 6) return true;
+    return (float)portsetHudXY[i][0] / (float)portsetHudXY[i][1] <= Portset_AspectCap() + 0.01f;
+}
 static const int portsetRadioVal[] = { 0, 1 };
 static const int portsetRadioLab[] = { S_PORTSET_RADIO_ORIG, S_PORTSET_RADIO_EXPAND };
 static const int portsetHudLab[] = {
@@ -95,7 +176,7 @@ static const PortsetItem portsetStarship[] = {
     { PORTSET_FLOAT, S_PORTSET_IRES, "gInternalResolution", 0.5f, 2.f, 1.f, 0.05f,
       NULL, NULL, 0, false, PS_NONE },
     PS_BOOL(S_PORTSET_ADV, "gAdvancedResolution.Enabled", false, false, PS_NONE),
-    { PORTSET_ASPECT, S_PORTSET_FORCE_AR, NULL, 0, 0, 0, 1, NULL, portsetAspectLab, 7,
+    { PORTSET_ASPECT, S_PORTSET_FORCE_AR, NULL, 0, 0, 0, 1, NULL, NULL, 0,
       false, PS_NEED_FLAG(PORTSET_NEED_ADV) },
     { PORTSET_FLOAT, S_PORTSET_AR_X, "gAdvancedResolution.AspectRatioX", 0.1f, 32.f, 16.f, 0.1f,
       NULL, NULL, 0, false, PS_NEED_FLAG(PORTSET_NEED_CUSTOM) },
@@ -137,6 +218,7 @@ static const PortsetItem portsetStarship[] = {
     PS_BOOL(S_PORTSET_BETAGAUGE, "gRestoreBetaBoostGauge", false, false, PS_NONE),
 
     { PORTSET_GROUP, S_PORTSET_HUD, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+    PS_BOOL(S_PORTSET_GAMEFPS, PORTSET_CVAR_GAME_FPS, false, false, PS_NEED_FLAG(PORTSET_NEED_GAME_FPS)),
     { PORTSET_ENUM, S_PORTSET_RADIO, "gRadioCommBox.Selection", 0, 1, 0, 1,
       portsetRadioVal, portsetRadioLab, 2, false, PS_NONE },
     { PORTSET_ENUM, S_PORTSET_HUDAR, "gHUDAspectRatio.Selection", 0, 6, 0, 1,
@@ -196,7 +278,7 @@ static const PortsetItem portsetSpaghettiKart[] = {
     { PORTSET_FLOAT, S_PORTSET_IRES, "gInternalResolution", 0.5f, 2.f, 1.f, 0.05f,
       NULL, NULL, 0, false, PS_NONE },
     PS_BOOL(S_PORTSET_ADV, "gAdvancedResolution.Enabled", false, false, PS_NONE),
-    { PORTSET_ASPECT, S_PORTSET_FORCE_AR, NULL, 0, 0, 0, 1, NULL, portsetAspectLab, 7,
+    { PORTSET_ASPECT, S_PORTSET_FORCE_AR, NULL, 0, 0, 0, 1, NULL, NULL, 0,
       false, PS_NEED_FLAG(PORTSET_NEED_ADV) },
     { PORTSET_FLOAT, S_PORTSET_AR_X, "gAdvancedResolution.AspectRatioX", 0.1f, 32.f, 16.f, 0.1f,
       NULL, NULL, 0, false, PS_NEED_FLAG(PORTSET_NEED_CUSTOM) },
@@ -239,6 +321,7 @@ static const PortsetItem portsetSpaghettiKart[] = {
     PS_BOOL(S_PORTSET_FIXVIS, "gFixVisuals", false, false, PS_NONE),
 
     { PORTSET_GROUP, S_PORTSET_HUD, NULL, 0, 0, 0, 0, NULL, NULL, 0, false, PS_NONE },
+    PS_BOOL(S_PORTSET_GAMEFPS, PORTSET_CVAR_GAME_FPS, false, false, PS_NEED_FLAG(PORTSET_NEED_GAME_FPS)),
     PS_BOOL(S_PORTSET_SPEEDO, "gEnableDigitalSpeedometer", false, false, PS_NONE),
     PS_BOOL(S_PORTSET_SKVER, "gShowSpaghettiVersion", true, false, PS_NONE),
     PS_BOOL(S_PORTSET_PORTRAITS, "gBetterResultPortraits", false, false, PS_NONE),
@@ -256,9 +339,9 @@ static const PortsetItem portsetSpaghettiKart[] = {
 };
 
 static const PortsetTable portsetTables[] = {
-    { "starship", S_EMB_PORTSET, portsetStarship, (int)(sizeof(portsetStarship) / sizeof(portsetStarship[0])) },
+    { "starship", S_EMB_PORTSET, portsetStarship, (int)(sizeof(portsetStarship) / sizeof(portsetStarship[0])), NULL },
     { "spaghettikart", S_EMB_PORTSET_SK, portsetSpaghettiKart,
-      (int)(sizeof(portsetSpaghettiKart) / sizeof(portsetSpaghettiKart[0])) },
+      (int)(sizeof(portsetSpaghettiKart) / sizeof(portsetSpaghettiKart[0])), "gNsoWidescreen" },
 };
 
 static inline const char *Portset_Basename(const char *path)
@@ -280,8 +363,9 @@ static inline int Portset_AspectPreset(float x, float y)
 {
     const float eps = 0.001f;
     if (x <= eps && y <= eps) return 0;
-    for (int i = 2; i < 7; i++)
-        if (fabsf(x - portsetAspectX[i]) < eps && fabsf(y - portsetAspectY[i]) < eps) return i;
+    int n = Portset_AspectCount();
+    for (int i = 2; i < n; i++)
+        if (fabsf(x - portsetAsp[i].x) < eps && fabsf(y - portsetAsp[i].y) < eps) return i;
     return 1;   /* Custom */
 }
 
@@ -302,6 +386,7 @@ static inline bool Portset_Visible(const PortsetTable *t, int i, PortsetGetInt g
                                  getf("gAdvancedResolution.AspectRatioY", 9.f)) != 1)
             return false;
     }
+    if (it->need == PORTSET_NEED_GAME_FPS && !portsetHasGameFps) return false;
     /* Internal resolution is disabled in Starship when fixed vertical resolution is on. */
     if (it->cvar && strcmp(it->cvar, "gInternalResolution") == 0 && adv && vres) return false;
     /* Auto-fit hides the integer scale factor (Starship disables it). */
@@ -345,10 +430,9 @@ static inline void Portset_SideEffects(const PortsetItem *it, int stored, Portse
         seti("gRadioCommBox.expand", stored == 1 ? 1 : 0);
     if (strcmp(it->cvar, "gHUDAspectRatio.Selection") == 0) {
         seti("gHUDAspectRatio.Enabled", stored == 0 ? 0 : 1);
-        static const int xy[][2] = { { 0, 0 }, { 1, 1 }, { 4, 3 }, { 16, 9 }, { 5, 3 }, { 8, 5 }, { 21, 9 } };
         if (stored >= 0 && stored <= 6) {
-            seti("gHUDAspectRatio.X", xy[stored][0] < 1 && stored != 0 ? 1 : xy[stored][0]);
-            seti("gHUDAspectRatio.Y", xy[stored][1] < 1 && stored != 0 ? 1 : xy[stored][1]);
+            seti("gHUDAspectRatio.X", portsetHudXY[stored][0] < 1 && stored != 0 ? 1 : portsetHudXY[stored][0]);
+            seti("gHUDAspectRatio.Y", portsetHudXY[stored][1] < 1 && stored != 0 ? 1 : portsetHudXY[stored][1]);
         }
     }
 }
@@ -368,6 +452,8 @@ static inline bool Portset_Step(const PortsetItem *it, int dir,
     if (it->type == PORTSET_ENUM) {
         int cur = Portset_EnumIndex(it, geti(it->cvar, (int)it->def));
         int next = cur + dir;
+        if (it->cvar && strcmp(it->cvar, "gHUDAspectRatio.Selection") == 0)   /* skip what the window can't show */
+            while (next >= 0 && next < it->nchoice && !Portset_HudAspectOffered(next)) next += dir;
         if (next < 0 || next >= it->nchoice) return false;
         int stored = Portset_EnumStore(it, next);
         seti(it->cvar, stored);
@@ -378,9 +464,9 @@ static inline bool Portset_Step(const PortsetItem *it, int dir,
         int cur = Portset_AspectPreset(getf("gAdvancedResolution.AspectRatioX", 16.f),
                                        getf("gAdvancedResolution.AspectRatioY", 9.f));
         int next = cur + dir;
-        if (next < 0 || next >= 7) return false;
-        setf("gAdvancedResolution.AspectRatioX", portsetAspectX[next]);
-        setf("gAdvancedResolution.AspectRatioY", portsetAspectY[next]);
+        if (next < 0 || next >= Portset_AspectCount()) return false;
+        setf("gAdvancedResolution.AspectRatioX", portsetAsp[next].x);
+        setf("gAdvancedResolution.AspectRatioY", portsetAsp[next].y);
         return true;
     }
     if (it->type == PORTSET_INT) {
@@ -401,6 +487,17 @@ static inline bool Portset_Step(const PortsetItem *it, int dir,
         if (next > it->max) next = it->max;
         if (fabsf(next - cur) < it->step * 0.25f) return false;
         setf(it->cvar, next);
+        /* A custom aspect never goes past the window's own (stepping X up, or Y down, stops there). */
+        bool isX = strcmp(it->cvar, "gAdvancedResolution.AspectRatioX") == 0;
+        bool isY = strcmp(it->cvar, "gAdvancedResolution.AspectRatioY") == 0;
+        if (isX || isY) {
+            float ax = getf("gAdvancedResolution.AspectRatioX", 16.f), ay = getf("gAdvancedResolution.AspectRatioY", 9.f);
+            float cap = Portset_AspectCap();
+            if (ay > 0.f && ax / ay > cap + 0.001f) {   /* tenths, rounded toward the window's aspect (no libm) */
+                if (isX) setf(it->cvar, (float)(int)(ay * cap * 10.f) / 10.f);
+                else setf(it->cvar, (float)((int)(ax / cap * 10.f) + 1) / 10.f);
+            }
+        }
         return true;
     }
     return false;
@@ -419,6 +516,27 @@ static inline void Portset_ResetItem(const PortsetItem *it, PortsetSetInt seti, 
         seti(it->cvar, (int)it->def);
         if (it->type == PORTSET_ENUM) Portset_SideEffects(it, (int)it->def, seti);
     }
+}
+
+/* wideCvar's value: 1 if Advanced resolution is on and its aspect is wider than 4:3 and offered
+ * by this window (Portset_AspectPreset finds it, or Custom within the window's aspect), else 0. */
+static inline int Portset_WideValue(PortsetGetInt geti, PortsetGetFloat getf)
+{
+    if (!geti || !getf || !geti("gAdvancedResolution.Enabled", 0)) return 0;
+    float x = getf("gAdvancedResolution.AspectRatioX", 16.f), y = getf("gAdvancedResolution.AspectRatioY", 9.f);
+    if (x <= 0.001f || y <= 0.001f) return 0;
+    float r = x / y;
+    return r > 4.f / 3.f + 0.01f && r <= Portset_AspectCap() + 0.01f ? 1 : 0;
+}
+
+/* Write the table's widescreen switch from the aspect setting (after a step or reset, and when the
+ * window size is published). Only writes when it changes. */
+static inline void Portset_SyncWide(const PortsetTable *t, PortsetGetInt geti, PortsetGetFloat getf,
+                                    PortsetSetInt seti)
+{
+    if (!t || !t->wideCvar || !geti || !seti) return;
+    int v = Portset_WideValue(geti, getf);
+    if (geti(t->wideCvar, 0) != v) seti(t->wideCvar, v);
 }
 
 static inline void Portset_ResetAll(const PortsetTable *t, PortsetSetInt seti, PortsetSetFloat setf)
@@ -462,7 +580,8 @@ static inline void Portset_ValueText(const PortsetItem *it, char *out, int outn,
     if (it->type == PORTSET_ASPECT) {
         int p = Portset_AspectPreset(getf("gAdvancedResolution.AspectRatioX", 16.f),
                                      getf("gAdvancedResolution.AspectRatioY", 9.f));
-        snprintf(out, (size_t)outn, "%s", nso_strings[lang][portsetAspectLab[p]]);
+        if (portsetAsp[p].label < 0) snprintf(out, (size_t)outn, "%d:%d", (int)portsetAsp[p].x, (int)portsetAsp[p].y);
+        else snprintf(out, (size_t)outn, "%s", nso_strings[lang][portsetAsp[p].label]);
         return;
     }
     if (it->type == PORTSET_FLOAT) {

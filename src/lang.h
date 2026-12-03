@@ -55,7 +55,7 @@ typedef enum {
     S_PC_ENTRY_GC, S_PC_L_ANALOG, S_PC_R_ANALOG, S_PC_CS_UP, S_PC_CS_DOWN, S_PC_CS_LEFT, S_PC_CS_RIGHT,
     S_PC_PRESS, S_PC_SKIP, S_PC_BAR, S_PC_BAR_MAP,
     /* embedded game pause menu (embed.h) */
-    S_EMB_CONTINUE, S_EMB_LOAD, S_EMB_SAVE, S_EMB_RESTART, S_EMB_QUIT,
+    S_EMB_CONTINUE, S_EMB_LOAD, S_EMB_SAVE, S_EMB_RESTART, S_EMB_QUIT, S_EMB_CLOSE,
     S_EMB_SLOT, S_EMB_NODATA, S_EMB_DATE, S_EMB_LOADING,
     /* CRT Geometry fine settings: the pause menu's item and its sub-screen (embed.h); the twelve labels
      * follow crtparams.h's CRTP_* order */
@@ -95,6 +95,7 @@ typedef enum {
     S_PORTSET_CARRIAGES, S_PORTSET_TENDER, S_PORTSET_TRUCKS, S_PORTSET_BUSES, S_PORTSET_TANKERS,
     S_PORTSET_CARS, S_PORTSET_SHELLS, S_PORTSET_FIXVIS, S_PORTSET_SPEEDO, S_PORTSET_SKVER,
     S_PORTSET_PORTRAITS, S_PORTSET_MOONJUMP, S_PORTSET_NOWALL, S_PORTSET_MINH, S_PORTSET_DEBUG,
+    S_PORTSET_GAMEFPS,
     /* game rewind caption bar (rewind.h) */
     S_RW_HOLDKEY, S_RW_REWIND, S_RW_FF, S_RW_SUSPEND, S_RW_BACK,
     /* N64 controller connect pop-up */
@@ -333,6 +334,7 @@ const char *const nso_strings[LANG_COUNT][S_COUNT] = {
         [S_EMB_SAVE] = "Create Suspend Point",
         [S_EMB_RESTART] = "Reset Game",
         [S_EMB_QUIT] = "To Game Selection",
+        [S_EMB_CLOSE] = "Close Game",
         [S_EMB_SLOT] = "Save slot %d",
         [S_EMB_NODATA] = "No data.",
         [S_EMB_DATE] = "%m/%d/%Y - %H:%M",
@@ -471,6 +473,7 @@ const char *const nso_strings[LANG_COUNT][S_COUNT] = {
         [S_PORTSET_NOWALL] = "Disable wall collision",
         [S_PORTSET_MINH] = "Minimum height",
         [S_PORTSET_DEBUG] = "Debug Mode",
+        [S_PORTSET_GAMEFPS] = "Show game FPS",
         [S_RW_HOLDKEY] = "Hold",
         [S_RW_REWIND] = "Rewind",
         [S_RW_FF] = "Fast forward",
@@ -684,6 +687,7 @@ const char *const nso_strings[LANG_COUNT][S_COUNT] = {
         [S_EMB_SAVE] = "Criar ponto de suspensão",
         [S_EMB_RESTART] = "Reiniciar jogo",
         [S_EMB_QUIT] = "Voltar à seleção de jogos",
+        [S_EMB_CLOSE] = "Fechar jogo",
         [S_EMB_SLOT] = "Espaço %d",
         [S_EMB_NODATA] = "Sem dados.",
         [S_EMB_DATE] = "%d/%m/%Y - %H:%M",
@@ -822,6 +826,7 @@ const char *const nso_strings[LANG_COUNT][S_COUNT] = {
         [S_PORTSET_NOWALL] = "Desativar colisão com paredes",
         [S_PORTSET_MINH] = "Altura mínima",
         [S_PORTSET_DEBUG] = "Modo de depuração",
+        [S_PORTSET_GAMEFPS] = "Mostrar FPS do jogo",
         [S_RW_HOLDKEY] = "Segure",
         [S_RW_REWIND] = "Retroceder",
         [S_RW_FF] = "Avançar",

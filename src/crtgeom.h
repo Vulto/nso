@@ -19,7 +19,9 @@ void CrtGeom_SetVirtualHeight(float h);
 void CrtGeom_SetParams(const float val[CRTP_COUNT], bool angleSet);
 bool CrtGeom_Ready(void);
 /* Draw the sub-rectangle src (texels) of tex into dst with the CRT look; beamScan
- * false = smooth between lines. tint fades like DrawTexturePro's. */
+ * false = smooth between lines. tint fades like DrawTexturePro's.
+ * src.height may be negative (a bottom-up texture, as Embed_TextureSrc with flip_y):
+ * the shader needs a positive VidSize, so that case is copied upright first. */
 void CrtGeom_Draw(Texture2D tex, Rectangle src, Rectangle dst, bool beamScan, Color tint);
 
 #ifdef CRTGEOM_IMPLEMENTATION
@@ -33,6 +35,8 @@ static struct {
     Shader blit;           /* upscale + 2-px phosphor at the final resolution */
     RenderTexture rt;      /* non-MSAA, ~960x720 for a 4:3 1080p dest */
     int rtW, rtH;
+    RenderTexture flat;    /* top-down copy of a bottom-up src (negative height) */
+    int flatW, flatH;
     bool tried;
     int locTex, locTexSize, locOrigin, locSize, locAspect, locScan;
     int locP[CRTP_COUNT], locAngleSet, locMask;
@@ -65,6 +69,7 @@ void CrtGeom_Unload(void)
     if (crtGeom.sh.id) UnloadShader(crtGeom.sh);
     if (crtGeom.blit.id) UnloadShader(crtGeom.blit);
     if (crtGeom.rt.id) UnloadRenderTexture(crtGeom.rt);
+    if (crtGeom.flat.id) UnloadRenderTexture(crtGeom.flat);
     memset(&crtGeom, 0, sizeof(crtGeom));
 }
 
@@ -136,6 +141,34 @@ void CrtGeom_Draw(Texture2D tex, Rectangle src, Rectangle dst, bool beamScan, Co
     }
     if (iw < 1) iw = 1;
     if (ih < 1) ih = 1;
+
+    /* The shader clamps and scales with a positive VidSize (picture size in
+     * texels). A negative src height is only a DrawTexturePro flip for a
+     * bottom-up texture (Embed_TexSrc when the picture is a RenderTexture).
+     * Blit it with a positive source height so this RenderTexture is top-down
+     * in memory, like an RGB24 upload, and draw that. */
+    if (src.width < 0.0f || src.height < 0.0f) {
+        if (crtGeom.flat.id && (crtGeom.flatW != iw || crtGeom.flatH != ih)) {
+            UnloadRenderTexture(crtGeom.flat);
+            crtGeom.flat = (RenderTexture){ 0 };
+        }
+        if (!crtGeom.flat.id) {
+            crtGeom.flat = LoadRenderTexture(iw, ih);
+            crtGeom.flatW = iw;
+            crtGeom.flatH = ih;
+        }
+        if (crtGeom.flat.id) {
+            float aw = src.width  < 0.0f ? -src.width  : src.width;
+            float ah = src.height < 0.0f ? -src.height : src.height;
+            BeginTextureMode(crtGeom.flat);
+            ClearBackground(BLACK);
+            DrawTexturePro(tex, (Rectangle){ src.x, src.y, aw, ah },
+                           (Rectangle){ 0, 0, (float)iw, (float)ih }, (Vector2){ 0 }, 0.0f, WHITE);
+            EndTextureMode();
+            tex = crtGeom.flat.texture;
+            src = (Rectangle){ 0, 0, (float)iw, (float)ih };
+        }
+    }
 
     if (crtGeom.rt.id && (crtGeom.rtW != iw || crtGeom.rtH != ih)) {
         UnloadRenderTexture(crtGeom.rt);

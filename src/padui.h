@@ -478,8 +478,8 @@ static int PadCross(PadView v, float cx, float cy, float hw, float hl, float ch,
     return n;
 }
 
-/* dir 0 up, 1 down, 2 left, 3 right. */
-static void PadArrow(PadView v, float cx, float cy, int dir, float th, Color c) {
+/* dir 0 up, 1 down, 2 left, 3 right. Filled white when fill is set, then the outline. */
+static void PadArrow(PadView v, float cx, float cy, int dir, float th, bool fill, Color c) {
     static const float dx[4] = { 0, 0, -1, 1 }, dy[4] = { -1, 1, 0, 0 };
     float ux = dx[dir], uy = dy[dir], nx = -uy, ny = ux;
     const float tip = 25.0f, shoulder = 20.0f, base = 14.0f, half = 5.0f;
@@ -490,6 +490,7 @@ static void PadArrow(PadView v, float cx, float cy, int dir, float th, Color c) 
         PadV(v, cx + ux * base - nx * half, cy + uy * base - ny * half),
         PadV(v, cx + ux * shoulder - nx * half, cy + uy * shoulder - ny * half),
     };
+    if (fill) for (int i = 1; i + 1 < 5; i++) PadTri(p[0], p[i], p[i + 1], c);
     PadLoop(p, 5, th, c);
 }
 
@@ -524,20 +525,16 @@ static void DrawNesController(float x, float y, float w, const bool lit[NES_BTN_
         DrawRectangleRoundedLinesEx(tp, 1.0f, 24, th, c);
     }
 
-    /* D-pad: a lit arm is filled white */
-    if (lit[NES_BTN_UP]) DrawRectangleRec(PadR(v, dcx - 9.5f, dcy - 29.0f, dcx + 9.5f, dcy - 7.0f), c);
-    if (lit[NES_BTN_DOWN]) DrawRectangleRec(PadR(v, dcx - 9.5f, dcy + 7.0f, dcx + 9.5f, dcy + 29.0f), c);
-    if (lit[NES_BTN_LEFT]) DrawRectangleRec(PadR(v, dcx - 29.0f, dcy - 9.5f, dcx - 7.0f, dcy + 9.5f), c);
-    if (lit[NES_BTN_RIGHT]) DrawRectangleRec(PadR(v, dcx + 7.0f, dcy - 9.5f, dcx + 29.0f, dcy + 9.5f), c);
+    /* D-pad: only the arrow fills when lit, as on the other pads */
     n = PadCross(v, dcx, dcy, 14.0f, 34.0f, 3.0f, cross);
     PadLoop(cross, n, th, c);
     n = PadCross(v, dcx, dcy, 10.0f, 29.0f, 2.5f, cross);
     PadLoop(cross, n, th, c);
     PadCircle(PadV(v, dcx, dcy), 6.5f * v.s, th, c);
-    if (!lit[NES_BTN_UP]) PadArrow(v, dcx, dcy, 0, th, c);
-    if (!lit[NES_BTN_DOWN]) PadArrow(v, dcx, dcy, 1, th, c);
-    if (!lit[NES_BTN_LEFT]) PadArrow(v, dcx, dcy, 2, th, c);
-    if (!lit[NES_BTN_RIGHT]) PadArrow(v, dcx, dcy, 3, th, c);
+    PadArrow(v, dcx, dcy, 0, th, lit[NES_BTN_UP], c);
+    PadArrow(v, dcx, dcy, 1, th, lit[NES_BTN_DOWN], c);
+    PadArrow(v, dcx, dcy, 2, th, lit[NES_BTN_LEFT], c);
+    PadArrow(v, dcx, dcy, 3, th, lit[NES_BTN_RIGHT], c);
 
     /* B and A */
     PadRRect(v, 290, 250, 327, 288, 3, th, c);

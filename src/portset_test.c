@@ -92,7 +92,7 @@ int main(void)
         if (Portset_Visible(t, i, geti, getf)) nvis++;
     CHECK(nvis > 20 && nvis < t->nitems);
 
-    int i_adv = -1, i_ar = -1, i_lcharge = -1, i_score = -1, i_rapid = -1, i_sced = -1;
+    int i_adv = -1, i_ar = -1, i_lcharge = -1, i_score = -1, i_rapid = -1, i_sced = -1, i_hud0 = -1;
     for (int i = 0; i < t->nitems; i++) {
         const char *c = t->items[i].cvar;
         if (t->items[i].type == PORTSET_ASPECT) i_ar = i;
@@ -101,11 +101,15 @@ int main(void)
         if (c && strcmp(c, "gScoreEditValue") == 0) i_score = i;
         if (c && strcmp(c, "gRapidFire") == 0) i_rapid = i;
         if (c && strcmp(c, "gScoreEditor") == 0) i_sced = i;
+        if (c && strcmp(c, "gHUDAspectRatio.Selection") == 0) i_hud0 = i;
     }
     CHECK(i_adv >= 0 && i_ar >= 0 && i_lcharge >= 0 && i_score >= 0);
     CHECK(!Portset_Visible(t, i_ar, geti, getf));
     CHECK(!Portset_Visible(t, i_lcharge, geti, getf));
     CHECK(!Portset_Visible(t, i_score, geti, getf));
+    /* before any window is known only 4:3 (the native picture) is offered */
+    CHECK(Portset_AspectCount() == 3 && portsetAsp[2].x == 4.f && portsetAsp[2].y == 3.f);
+    Portset_SetWindow(1920, 1080);
     seti("gAdvancedResolution.Enabled", 1);
     setf("gAdvancedResolution.AspectRatioX", 16.f);
     setf("gAdvancedResolution.AspectRatioY", 9.f);
@@ -119,6 +123,49 @@ int main(void)
     CHECK(Portset_AspectPreset(getf("gAdvancedResolution.AspectRatioX", 0),
                                getf("gAdvancedResolution.AspectRatioY", 0)) == 1);
     CHECK(Portset_Visible(t, i_ar + 1, geti, getf));
+    /* aspect options follow the window: 1920x1080 offers up to 16:9 and never 21:9 */
+    {
+        Portset_SetWindow(1920, 1080);
+        CHECK(Portset_AspectCount() == 6);   /* Off, Custom, 4:3, 16:9, 5:3, 16:10 */
+        for (int a = 2; a < Portset_AspectCount(); a++) CHECK(portsetAsp[a].x / portsetAsp[a].y <= 16.f / 9.f + 0.01f);
+        CHECK(Portset_AspectPreset(16.f, 9.f) == 3 && Portset_AspectPreset(21.f, 9.f) == 1);   /* 21:9 reads as Custom */
+        setf("gAdvancedResolution.AspectRatioX", 16.f);
+        setf("gAdvancedResolution.AspectRatioY", 10.f);
+        CHECK(!Portset_Step(&t->items[i_ar], 1, geti, getf, seti, setf));   /* nothing wider than 16:9 / 16:10 here */
+        CHECK(Portset_AspectPreset(16.f, 10.f) == 5);
+        setf("gAdvancedResolution.AspectRatioX", 16.f);
+        setf("gAdvancedResolution.AspectRatioY", 9.f);
+        CHECK(Portset_Step(&t->items[i_ar], 1, geti, getf, seti, setf));    /* 16:9 -> 5:3 */
+        CHECK(Portset_Step(&t->items[i_ar], 1, geti, getf, seti, setf));    /* -> 16:10, the last */
+        CHECK(!Portset_Step(&t->items[i_ar], 1, geti, getf, seti, setf));
+        /* a custom ratio can't go wider than the window either */
+        setf("gAdvancedResolution.AspectRatioX", 16.f);
+        setf("gAdvancedResolution.AspectRatioY", 9.f);
+        CHECK(Portset_Step(&t->items[i_ar + 1], 1, geti, getf, seti, setf));
+        CHECK(getf("gAdvancedResolution.AspectRatioX", 0) / getf("gAdvancedResolution.AspectRatioY", 1) <= 1920.f / 1080.f + 0.001f);
+        /* Starship's HUD aspect: 21:9 is skipped */
+        seti("gHUDAspectRatio.Selection", 5);
+        CHECK(!Portset_Step(&t->items[i_hud0], 1, geti, getf, seti, setf));
+        CHECK(Portset_HudAspectOffered(5) && !Portset_HudAspectOffered(6));
+        /* a 21:9-ish window (2560x1080) offers 21:9 and its own ratio, 64:27, in the list */
+        Portset_SetWindow(2560, 1080);
+        CHECK(Portset_AspectCount() == 8 && portsetAsp[6].label == S_PORTSET_ASP_219 && portsetAsp[7].label < 0);
+        CHECK(portsetAsp[7].x == 64.f && portsetAsp[7].y == 27.f);
+        setf("gAdvancedResolution.AspectRatioX", 64.f);
+        setf("gAdvancedResolution.AspectRatioY", 27.f);
+        char vt[32];
+        Portset_ValueText(&t->items[i_ar], vt, (int)sizeof vt, geti, getf, LANG_EN);
+        CHECK(strcmp(vt, "64:27") == 0);
+        CHECK(Portset_HudAspectOffered(6));
+        seti("gHUDAspectRatio.Selection", 5);
+        CHECK(Portset_Step(&t->items[i_hud0], 1, geti, getf, seti, setf) && geti("gHUDAspectRatio.Selection", 0) == 6);
+        /* 1366x768 still counts as 16:9 (no extra ratio); a 5:4 window offers only 4:3-or-below, its own */
+        Portset_SetWindow(1366, 768);
+        CHECK(Portset_AspectCount() == 6);
+        Portset_SetWindow(1280, 1024);
+        CHECK(Portset_AspectCount() == 3 && portsetAsp[2].x == 5.f && portsetAsp[2].y == 4.f);
+        Portset_SetWindow(1920, 1080);
+    }
     seti("gRapidFire", 1);
     seti("gScoreEditor", 1);
     CHECK(Portset_Visible(t, i_lcharge, geti, getf));
@@ -208,6 +255,90 @@ int main(void)
     /* (void) to keep unused-variable checks quiet if a CHECK is compiled out */
     (void)i_rapid;
     (void)i_sced;
+
+    /* The port's widescreen switch (PortsetTable.wideCvar) follows the aspect setting and the window. */
+    {
+        const PortsetTable *sk = Portset_TableForPath("saves/n64/spaghettikart");
+        const PortsetTable *ss = Portset_TableForPath("ports/N64/starship");
+        CHECK(sk && sk->wideCvar && strcmp(sk->wideCvar, "gNsoWidescreen") == 0);
+        CHECK(ss && ss->wideCvar == NULL);
+        Portset_SetWindow(1920, 1080);
+        nstore = 0;
+        Portset_SyncWide(sk, geti, getf, seti);   /* Advanced resolution off: 4:3 */
+        CHECK(geti("gNsoWidescreen", 0) == 0);
+        seti("gAdvancedResolution.Enabled", 1);
+        setf("gAdvancedResolution.AspectRatioX", 16.f);
+        setf("gAdvancedResolution.AspectRatioY", 9.f);
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(geti("gNsoWidescreen", 0) == 1);
+        setf("gAdvancedResolution.AspectRatioX", 4.f);
+        setf("gAdvancedResolution.AspectRatioY", 3.f);
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(geti("gNsoWidescreen", 1) == 0);
+        setf("gAdvancedResolution.AspectRatioX", 0.f);   /* Off */
+        setf("gAdvancedResolution.AspectRatioY", 0.f);
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(geti("gNsoWidescreen", 1) == 0);
+        setf("gAdvancedResolution.AspectRatioX", 16.f);   /* 16:9 in a 4:3 window: not offered there */
+        setf("gAdvancedResolution.AspectRatioY", 9.f);
+        Portset_SetWindow(1024, 768);
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(geti("gNsoWidescreen", 1) == 0);
+        Portset_SetWindow(1920, 1080);
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(geti("gNsoWidescreen", 0) == 1);
+        int before = nstore;
+        Portset_SyncWide(ss, geti, getf, seti);   /* Starship has none: nothing written */
+        CHECK(nstore == before);
+        /* stepping the aspect row and syncing, as embed.h does */
+        int ai = -1;
+        for (int i = 0; i < sk->nitems; i++) if (sk->items[i].type == PORTSET_ASPECT) ai = i;
+        CHECK(ai >= 0);
+        setf("gAdvancedResolution.AspectRatioX", 4.f);
+        setf("gAdvancedResolution.AspectRatioY", 3.f);
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(geti("gNsoWidescreen", 1) == 0);
+        CHECK(Portset_Step(&sk->items[ai], 1, geti, getf, seti, setf));   /* 4:3 -> 16:9 */
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(getf("gAdvancedResolution.AspectRatioX", 0.f) == 16.f && getf("gAdvancedResolution.AspectRatioY", 0.f) == 9.f);
+        CHECK(geti("gNsoWidescreen", 0) == 1);
+        while (Portset_Step(&sk->items[ai], 1, geti, getf, seti, setf)) {}   /* 5:3, 16:10: still wide */
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(getf("gAdvancedResolution.AspectRatioX", 0.f) == 16.f && getf("gAdvancedResolution.AspectRatioY", 0.f) == 10.f);
+        CHECK(geti("gNsoWidescreen", 0) == 1);
+        while (Portset_Step(&sk->items[ai], -1, geti, getf, seti, setf)) {}   /* back to Off */
+        Portset_SyncWide(sk, geti, getf, seti);
+        CHECK(geti("gNsoWidescreen", 1) == 0);
+    }
+
+    /* Show game FPS: only when the running module exports nsomod_game_fps; off by default; saved as a CVar. */
+    {
+        const PortsetTable *sk = Portset_TableForPath("saves/n64/spaghettikart");
+        const PortsetTable *ss = Portset_TableForPath("ports/N64/starship");
+        int ski = -1, ssi = -1;
+        for (int i = 0; i < sk->nitems; i++)
+            if (sk->items[i].cvar && strcmp(sk->items[i].cvar, PORTSET_CVAR_GAME_FPS) == 0) ski = i;
+        for (int i = 0; i < ss->nitems; i++)
+            if (ss->items[i].cvar && strcmp(ss->items[i].cvar, PORTSET_CVAR_GAME_FPS) == 0) ssi = i;
+        CHECK(ski >= 0 && ssi >= 0);
+        CHECK(sk->items[ski].type == PORTSET_BOOL && sk->items[ski].def == 0.f);
+        CHECK(sk->items[ski].need == PORTSET_NEED_GAME_FPS && ss->items[ssi].need == PORTSET_NEED_GAME_FPS);
+        CHECK(sk->items[ski].label == S_PORTSET_GAMEFPS && ss->items[ssi].label == S_PORTSET_GAMEFPS);
+        Portset_SetGameFps(false);   /* missing export */
+        CHECK(!Portset_HasGameFps());
+        CHECK(!Portset_Visible(sk, ski, geti, getf) && !Portset_Visible(ss, ssi, geti, getf));
+        Portset_SetGameFps(true);    /* present */
+        CHECK(Portset_HasGameFps());
+        CHECK(Portset_Visible(sk, ski, geti, getf) && Portset_Visible(ss, ssi, geti, getf));
+        nstore = 0;
+        CHECK(geti(PORTSET_CVAR_GAME_FPS, 0) == 0);   /* off by default */
+        CHECK(Portset_Step(&sk->items[ski], 1, geti, getf, seti, setf));
+        CHECK(geti(PORTSET_CVAR_GAME_FPS, 0) == 1);
+        CHECK(!Portset_Step(&sk->items[ski], 1, geti, getf, seti, setf));   /* already on */
+        Portset_ResetItem(&sk->items[ski], seti, setf);
+        CHECK(geti(PORTSET_CVAR_GAME_FPS, 1) == 0);
+        Portset_SetGameFps(false);
+    }
 
     if (fails) return 1;
     puts("portset_test: ok");

@@ -28,7 +28,7 @@
 enum { EMBED_SCREEN_43 = 0, EMBED_SCREEN_PIXEL = 1, EMBED_SCREEN_CRT = 2 };
 typedef struct { bool pixel; bool scanlines; bool fill43; bool crtgeom; } EmbedScreen;   /* crtgeom: shaders/crtgeom.glsl */
 enum { EMBED_MENU_CONTINUE = 0, EMBED_MENU_LOAD, EMBED_MENU_SAVE, EMBED_MENU_RESTART, EMBED_MENU_CRT,
-       EMBED_MENU_PORTSET, EMBED_MENU_QUIT, EMBED_MENU_COUNT };
+       EMBED_MENU_PORTSET, EMBED_MENU_QUIT, EMBED_MENU_CLOSE, EMBED_MENU_COUNT };
 /* Embed_Draw texts: the items, then the slot label ("%d"), empty slot, date (strftime), loading, and the
  * CRT Geometry sub-screen's twelve slider labels (crtparams.h order) and its reset row. */
 enum { EMBED_TXT_SLOT = EMBED_MENU_COUNT, EMBED_TXT_NODATA, EMBED_TXT_DATE,
@@ -82,18 +82,146 @@ static inline Rectangle Embed_DestForScreen(EmbedScreen sc, float sw, float sh, 
     return Embed_DestRectFit(sc.pixel, sw, sh, fw, fh);
 }
 
-/* NSO draws at 60 FPS, the console ran at fps (NES/SNES ~60.0988): frames to
- * run this tick from an accumulator (seconds). At most 2 per tick; a longer
- * stall is dropped instead of fast-forwarding. */
-static inline int Embed_PaceFrames(double *acc, double dt, double fps)
+/* One game frame of a module. A version 2 module returns NsomodFrameV2 (no display aspect), so
+ * it is called as that; its picture then reports aspect 0:0 (= its width:height). */
+static inline NsomodFrame Embed_CallFrameApi(const NsomodApi *api, const NsomodInput *in)
+{
+    if (api->version >= 3) return api->frame(in);
+    NsomodFrameV2 (*legacy)(const NsomodInput *) =
+        (NsomodFrameV2 (*)(const NsomodInput *))(void (*)(void))api->frame;
+    NsomodFrameV2 old = legacy(in);
+    return (NsomodFrame){ old.rgb24, old.width, old.height, 0, 0 };
+}
+
+/* PC ports (docs/PORT_CONTRACT.md): where a picture goes in the sw x sh NSO window.
+ * fw x fh is the frame, nw x nh the module's native frame (NsomodApi.fb_w/fb_h), ax:ay the
+ * display aspect the frame reports (0 = fw:fh). Only the aspect and the window decide the size,
+ * never the frame's pixel count, so more internal resolution can't shrink the picture:
+ *  - aspect of the window: fills it edge to edge, no bars;
+ *  - aspect of the native frame: the largest whole-number multiple of nw x nh that fits (sharp,
+ *    Mednafen style; below 1x it scales down to fit);
+ *  - another aspect narrower than the window: full height, bars at the sides;
+ *  - wider than the window (not offered): full width.
+ * Centred, whole pixels. */
+static inline Rectangle Embed_DestRectWindow(float sw, float sh, int fw, int fh, int nw, int nh, int ax, int ay)
+{
+    if (fw <= 0 || fh <= 0 || sw < 1.0f || sh < 1.0f)
+        return (Rectangle){ 0, 0, 0, 0 };
+    const float tol = 0.005f;   /* relative: 1366x768 still counts as 16:9 */
+    float a = (ax > 0 && ay > 0) ? (float)ax / (float)ay : (float)fw / (float)fh;
+    float win = sw / sh;
+    float w, h;
+    if (fabsf(a - win) <= win * tol) {
+        w = sw;
+        h = sh;
+    } else if (a > win) {
+        w = sw;
+        h = floorf(sw / a);
+    } else {
+        float k = 0.0f;
+        if (nw > 0 && nh > 0 && fabsf(a - (float)nw / (float)nh) <= a * tol)
+            k = floorf(fminf(sw / (float)nw, sh / (float)nh));
+        if (k >= 1.0f) {
+            w = (float)nw * k;
+            h = (float)nh * k;
+        } else {
+            h = sh;
+            w = floorf(sh * a);
+            if (w > sw) { w = sw; h = floorf(sw / a); }
+        }
+    }
+    if (w < 1.0f) w = 1.0f;
+    if (h < 1.0f) h = 1.0f;
+    return (Rectangle){ floorf((sw - w) * 0.5f), floorf((sh - h) * 0.5f), w, h };
+}
+
+/* How to draw a module (or host) texture onto a top-left canvas (the screen, or BeginTextureMode,
+ * which uses the same origin). flip_y true: the texture's rows are bottom-up (OpenGL's order, as in
+ * a RenderTexture); the source height is negative so the picture is upright. flip_y false: rows are
+ * top-down (a regular Texture2D); the source height is positive. NSO copies a module texture into
+ * its own RenderTexture with this rect, then presents that RenderTexture with flip_y true. */
+static inline Rectangle Embed_TextureSrc(int width, int height, bool flip_y)
+{
+    return (Rectangle){ 0, 0, (float)width, flip_y ? -(float)height : (float)height };
+}
+
+/* Live dest: PC ports that follow the host window use Embed_DestRectWindow;
+ * emulated in-process games keep Embed_DestForScreen. */
+#ifdef EMBED_IMPLEMENTATION
+Rectangle Embed_Dest(EmbedScreen screen, float sw, float sh, int fw, int fh);
+#else
+static inline Rectangle Embed_Dest(EmbedScreen screen, float sw, float sh, int fw, int fh)
+{
+    return Embed_DestForScreen(screen, sw, sh, fw, fh);
+}
+#endif
+
+/* NSO draws at its loop rate (60 FPS), the console ran at fps (NES/SNES ~60.0988): frames to
+ * run this tick from an accumulator (seconds). At most maxN per tick; a longer stall is
+ * dropped instead of fast-forwarding. */
+static inline int Embed_PaceFramesMax(double *acc, double dt, double fps, int maxN)
 {
     const double step = 1.0 / fps;
     if (dt > 0.1) dt = 0.1;
     *acc += dt;
     int n = 0;
-    while (*acc >= step && n < 2) { *acc -= step; n++; }
+    while (*acc >= step && n < maxN) { *acc -= step; n++; }
     if (*acc >= step) *acc = 0.0;
     return n;
+}
+static inline int Embed_PaceFrames(double *acc, double dt, double fps)
+{
+    return Embed_PaceFramesMax(acc, dt, fps, 2);
+}
+/* Frames per tick a game rate allows at a loop rate: 2 (one late frame caught up) while the game
+ * runs at about the loop's rate or slower (a console's 60.1 at NSO's 60 included, as before); a game
+ * faster than the loop (e.g. 240 fps on a 60 Hz display, where the loop stays at the refresh) runs
+ * every one of its frames: ceil(fps / loop) + 1. */
+static inline int Embed_PaceMax(double fps, int loopFps)
+{
+    if (loopFps < 1 || fps <= (double)loopFps * 1.05) return 2;
+    int n = (int)ceil(fps / (double)loopFps - 1e-9) + 1;
+    return n > 16 ? 16 : n;
+}
+/* Shared raylib (nsomod_raylib_version): a module built against another raylib.h would call NSO's
+ * raylib with another ABI. A module without the export is not checked. */
+static inline bool Embed_RaylibVersionOk(nsomod_raylib_version_fn fn)
+{
+    if (!fn) return true;
+    const char *v = fn(), *h = RAYLIB_VERSION;
+    if (!v) return false;
+    while (*v && *v == *h) { v++; h++; }
+    return *v == *h;
+}
+/* nsomod_frame_dt: the real time each of this tick's n game frames covers. *pend gathers the measured
+ * time of every tick since the last one that ran frames (a 30 fps game at NSO's 60 runs a frame every
+ * other tick and gets both ticks' time); a tick with frames spreads it over them (at most 0.1 s, as
+ * Embed_PaceFrames) and empties it. Fast forward's extra frames get the same step. */
+static inline double Embed_FrameDt(double *pend, double dt, int n)
+{
+    if (dt > 0.0) *pend += dt;
+    if (n <= 0) { if (*pend > 0.1) *pend = 0.1; return 0.0; }
+    double t = *pend > 0.1 ? 0.1 : *pend;
+    *pend = 0.0;
+    return t / (double)n;
+}
+
+/* nsomod_game_fps overlay: draw only when the module exports it and the port setting is on.
+ * The integer is a rounded rate; the box is the top-right of the picture (dest), padded by a
+ * fraction of the text height, never a fixed 1080p pixel. */
+static inline int Embed_GameFpsCount(float fps)
+{
+    if (!(fps > 0.0f)) return 0;
+    return (int)(fps + 0.5f);
+}
+static inline bool Embed_GameFpsOn(nsomod_game_fps_fn fn, int show)
+{
+    return fn != NULL && show;
+}
+static inline Rectangle Embed_GameFpsBox(Rectangle dst, float textW, float textH)
+{
+    float pad = textH * 0.35f;
+    return (Rectangle){ dst.x + dst.width - textW - pad, dst.y + pad, textW, textH };
 }
 
 /* Pause menu entry/exit, t = linear 0..1 over EMBED_MENU_ANIM_SEC:
@@ -147,7 +275,7 @@ void Embed_DrawBack(EmbedScreen screen, Rectangle card, float t);
 void Embed_DrawExternalResumeFrame(EmbedScreen screen);
 void Embed_DrawZoom(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim);
 /* The same, the game frame drawn with CRT Geometry (crt) and its beam scanlines (scan). */
-void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim, bool crt, bool scan);
+void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim, bool crt, bool scan, bool flip_y);
 float Embed_MenuOpacity(void);
 /* The CRT Geometry sub-screen of the pause menu is open (main.c switches the info bar). */
 bool Embed_CrtOpen(void);
@@ -184,8 +312,10 @@ void Embed_Park(void);
 void Embed_Unpark(void);
 /* Write an action for a parked external child (menuDir from Embed_StateDir before Stop). */
 bool Embed_WriteMenuAction(const char *menuDir, const char *action, int slot);
-/* True once To Game Selection was chosen, including while the menu is still closing. */
+/* True once To Game Selection or Close Game was chosen, including while the menu is still closing. */
 bool Embed_IsLeaving(void);
+/* True once Close Game was chosen, including while the menu is still closing. */
+bool Embed_IsClosing(void);
 /* Override-redirect black window raised above a hosted child, opacity 0..1.
  * With no compositor the window is mapped only at full opacity, so a GL fade stays visible. */
 void Embed_ExitOverlaySet(float opacity);
@@ -205,6 +335,7 @@ void Embed_FocusWindow(unsigned long window);
 #define EMBED_IMPLEMENTATION_ONCE
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "nso.h"
@@ -218,15 +349,17 @@ bool Rewind_LiveFrame(Texture2D *tex, Rectangle *src);   /* rewind.h */
 void Rewind_LocalCtl(bool *paused, bool *rewind, bool *ff);
 unsigned Rewind_LocalHistory(void);
 void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound);
+void Rewind_LocalPublishCount(void);
+bool Rewind_LocalPixelsDue(void);
 void Rewind_LocalShow(const unsigned char *rgb24, int w, int h);
 void Rewind_LocalClear(void);
 
 /* Screen dimmed by dim, then tex (id 0: a black panel) at p of the way from card to game. */
-void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim, bool crt, bool scan)
+void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim, bool crt, bool scan, bool flip_y)
 {
     DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, dim));
     Rectangle r = Embed_ZoomRect(card, game, p);
-    Rectangle src = { 0, 0, (float)tex.width, (float)tex.height };
+    Rectangle src = Embed_TextureSrc(tex.width, tex.height, flip_y);
     if (tex.id && crt) CrtGeom_Draw(tex, src, r, scan, Fade(WHITE, alpha));
     else if (tex.id) DrawTexturePro(tex, src, r, (Vector2){ 0 }, 0.0f, Fade(WHITE, alpha));
     else DrawRectangleRec(r, Fade(BLACK, alpha));
@@ -234,7 +367,7 @@ void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, f
 
 void Embed_DrawZoom(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim)
 {
-    Embed_DrawZoomCrt(tex, game, card, p, alpha, dim, false, false);
+    Embed_DrawZoomCrt(tex, game, card, p, alpha, dim, false, false, false);
 }
 
 static const PadSysMap *embedPadMap = NULL;   /* a custom controller mapping (padmap.h), NULL = the defaults */
@@ -254,8 +387,8 @@ bool Embed_Update(float dt) { (void)dt; return false; }
 void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_COUNT], Shader blur, int blurDirLoc)
 { (void)font; (void)screen; (void)text; (void)blur; (void)blurDirLoc; }
 void Embed_DrawBack(EmbedScreen screen, Rectangle card, float t) { (void)screen; (void)card; (void)t; }
-void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim, bool crt, bool scan)
-{ (void)tex; (void)game; (void)card; (void)p; (void)alpha; (void)dim; (void)crt; (void)scan; }
+void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim, bool crt, bool scan, bool flip_y)
+{ (void)tex; (void)game; (void)card; (void)p; (void)alpha; (void)dim; (void)crt; (void)scan; (void)flip_y; }
 void Embed_DrawExternalResumeFrame(EmbedScreen screen) { (void)screen; }
 float Embed_MenuOpacity(void) { return 0.0f; }
 bool Embed_CrtOpen(void) { return false; }
@@ -278,6 +411,9 @@ void Embed_Unpark(void) {}
 bool Embed_WriteMenuAction(const char *menuDir, const char *action, int slot)
 { (void)menuDir; (void)action; (void)slot; return false; }
 bool Embed_IsLeaving(void) { return false; }
+bool Embed_IsClosing(void) { return false; }
+Rectangle Embed_Dest(EmbedScreen screen, float sw, float sh, int fw, int fh)
+{ return Embed_DestForScreen(screen, sw, sh, fw, fh); }
 void Embed_ExitOverlaySet(float opacity) { (void)opacity; }
 void Embed_ExitOverlayDestroy(void) {}
 bool Embed_ExternalChildGone(void) { return true; }
@@ -349,6 +485,24 @@ static struct {
     nsomod_present_fps_fn presentFps;
     nsomod_will_logic_fn willLogic;
     nsomod_skip_interp_fn skipInterp;
+    nsomod_host_size_fn hostSize;          /* optional: PC ports that follow the NSO window */
+    int hostW, hostH;                      /* cached NSO window; set at start and on resize */
+    int nativeW, nativeH;                  /* the module's declared (native) frame size */
+    int aspX, aspY;                        /* display aspect of the last frame (0 = its width:height) */
+    bool fillWindow;                       /* dest touches the NSO window, keeping aspect */
+    /* Zero-copy picture (nsomod_frame_texture, MK64): the module draws in NSO's GL context */
+    nsomod_frame_texture_fn frameTexture;
+    nsomod_set_target_fn setTarget;
+    nsomod_rumble_pad_fn rumblePad;
+    nsomod_input_pads_fn inputPads;
+    nsomod_frame_dt_fn frameDt;            /* API v3: the real time the next frame() covers */
+    nsomod_raylib_version_fn raylibVersion;
+    nsomod_game_fps_fn gameFps;            /* optional: rolling 1 s game logic fps */
+    int refreshHz;                         /* the display's, read with the window size (start, resize) */
+    double dtPend;                         /* nsomod_frame_dt: measured time not yet given to a frame */
+    RenderTexture2D gpuRt;                 /* the module's picture, upright, for every draw path below */
+    Texture2D cpuTex;                      /* the RGB24 texture embed.tex was, while gpuRt stands in */
+    bool gpu;
     bool portsetOpen, portsetWait;
     float portsetT, portsetRepT, portsetHold;
     int portsetSel, portsetScroll, portsetRepDir;
@@ -357,6 +511,7 @@ static struct {
     RenderTexture2D blurA, blurB;
     bool blurReady;
     bool quitting;   /* To Game Selection: false once the menu exit ends */
+    bool closing;    /* Close Game: false once the menu exit ends */
     bool parked;     /* left running behind the grid; audio paused, no ticks */
     char stateDir[1100];                   /* "" = no suspend points */
     const uint8_t *last;                   /* last frame (thumbnail), module-owned */
@@ -398,6 +553,111 @@ static void Embed_SnapBind(void)
     embed.snap = sn;
 }
 
+static int embedLoopFps = 60;   /* NSO's loop rate while a game runs (main.c's FPS otherwise) */
+
+/* The whole game texture: an RGB24 upload is top-down; a zero-copy picture lives in a RenderTexture
+ * (bottom-up), so it is presented with flip_y. */
+static inline Rectangle Embed_TexSrc(void)
+{
+    return Embed_TextureSrc(embed.tex.width, embed.tex.height, embed.gpu);
+}
+
+/* Zero-copy picture (nsomod_frame_texture): copy the module's texture into gpuRt (one GPU draw, no
+ * readback) and let embed.tex be it, so the game view, the zoom, the blur and CRT Geometry draw it
+ * unchanged. Placement comes from frame()'s aspect and the native size (Embed_Dest); the texture's
+ * size is detail only. */
+static bool Embed_GpuFrame(const NsomodFrame *f)
+{
+    NsomodTexture nt = { 0 };
+    if (!embed.frameTexture || !embed.frameTexture(&nt) || !nt.id || nt.width <= 0 || nt.height <= 0) return false;
+    if (!embed.gpuRt.id || embed.gpuRt.texture.width != nt.width || embed.gpuRt.texture.height != nt.height) {
+        if (embed.gpuRt.id) UnloadRenderTexture(embed.gpuRt);
+        embed.gpuRt = LoadRenderTexture(nt.width, nt.height);
+        SetTextureFilter(embed.gpuRt.texture, TEXTURE_FILTER_BILINEAR);
+    }
+    Texture2D src = { .id = nt.id, .width = nt.width, .height = nt.height, .mipmaps = 1,
+                      .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    /* Paint an upright scene into gpuRt (same origin as the screen). gpuRt is then presented with
+     * Embed_TexSrc(), which flips it as every RenderTexture must be. */
+    BeginTextureMode(embed.gpuRt);
+    DrawTexturePro(src, Embed_TextureSrc(nt.width, nt.height, nt.flip_y),
+                   (Rectangle){ 0, 0, (float)nt.width, (float)nt.height }, (Vector2){ 0 }, 0.0f, WHITE);
+    EndTextureMode();
+    if (!embed.gpu) { embed.cpuTex = embed.tex; embed.gpu = true; }
+    embed.tex = embed.gpuRt.texture;
+    if (f && f->aspect_x > 0 && f->aspect_y > 0) { embed.aspX = f->aspect_x; embed.aspY = f->aspect_y; }
+    else embed.aspX = embed.aspY = 0;
+    if (nt.width != embed.fbw || nt.height != embed.fbh) embed.blurReady = false;
+    embed.fbw = nt.width;
+    embed.fbh = nt.height;
+    return true;
+}
+
+/* Zero-copy picture: a CPU picture only when one is needed (suspend thumbnail, rewind strip): read back gpuRt. */
+static Image Embed_GpuImage(void)
+{
+    if (!embed.gpu) return (Image){ 0 };
+    Image img = LoadImageFromTexture(embed.gpuRt.texture);
+    if (img.data) ImageFlipVertical(&img);   /* a RenderTexture is bottom-up; CPU rows are top-down */
+    return img;
+}
+
+/* Zero-copy picture: a rewind-strip picture (at most 256 x 240, RGB24): gpuRt scaled down on the GPU, then read back.
+ * Only for thumbnails and the picture shown while rewinding, not every frame. */
+static unsigned char *Embed_GpuRewindPixels(int *w, int *h)
+{
+    static RenderTexture2D small;
+    static unsigned char rgb[256 * 192 * 3];
+    if (!embed.gpu) return NULL;
+    /* 256 wide at the picture's aspect (rewind's frame is at most 256 x 240) */
+    int sh = embed.fbw > 0 ? 256 * embed.fbh / embed.fbw : 192;
+    if (sh > 192) sh = 192;   /* rgb[] above; a taller than 4:3 picture is not offered */
+    if (sh < 1) sh = 1;
+    if (!small.id || small.texture.height != sh) {
+        if (small.id) UnloadRenderTexture(small);
+        small = LoadRenderTexture(256, sh);
+    }
+    BeginTextureMode(small);
+    ClearBackground(BLACK);
+    DrawTexturePro(embed.gpuRt.texture, Embed_TexSrc(),
+                   (Rectangle){ 0, 0, 256, (float)sh }, (Vector2){ 0 }, 0.0f, WHITE);
+    EndTextureMode();
+    Image img = LoadImageFromTexture(small.texture);
+    if (!img.data) return NULL;
+    ImageFlipVertical(&img);   /* small is a RenderTexture: readback is bottom-up */
+    ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8);
+    memcpy(rgb, img.data, (size_t)256 * (size_t)sh * 3);
+    UnloadImage(img);
+    *w = 256;
+    *h = sh;
+    return rgb;
+}
+
+/* Gamepads 2-4 (default layout; the keyboard and pad remapping stay player 1's). */
+static NsomodInput Embed_ReadExtraPad(int gp)
+{
+    NsomodInput in = { 0 };
+    if (!IsGamepadAvailable(gp)) return in;
+    float lx = GetGamepadAxisMovement(gp, GAMEPAD_AXIS_LEFT_X), ly = GetGamepadAxisMovement(gp, GAMEPAD_AXIS_LEFT_Y);
+    N64Pad_RightAxes(gp, &in.rx, &in.ry);
+    in.lx = lx;
+    in.ly = ly;
+    in.up = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_LEFT_FACE_UP) || ly < -0.5f;
+    in.down = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_LEFT_FACE_DOWN) || ly > 0.5f;
+    in.left = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_LEFT_FACE_LEFT) || lx < -0.5f;
+    in.right = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_LEFT_FACE_RIGHT) || lx > 0.5f;
+    in.a = IsGamepadButtonDown(gp, NSO_BTN_A);
+    in.b = IsGamepadButtonDown(gp, NSO_BTN_B);
+    in.x = IsGamepadButtonDown(gp, NSO_BTN_X);
+    in.y = IsGamepadButtonDown(gp, NSO_BTN_Y);
+    in.l = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_LEFT_TRIGGER_1);
+    in.r = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_RIGHT_TRIGGER_1);
+    in.z = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
+    in.start = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_MIDDLE_RIGHT);
+    in.select = IsGamepadButtonDown(gp, GAMEPAD_BUTTON_MIDDLE_LEFT);
+    return in;
+}
+
 static void Embed_BindPort(void)
 {
     nsomod_cvar_fn get = embed.so ? (nsomod_cvar_fn)dlsym(embed.so, NSOMOD_CVAR_ENTRY) : NULL;
@@ -409,6 +669,90 @@ static void Embed_BindPort(void)
     embed.presentFps = embed.so ? (nsomod_present_fps_fn)dlsym(embed.so, NSOMOD_PRESENT_FPS_ENTRY) : NULL;
     embed.willLogic = embed.so ? (nsomod_will_logic_fn)dlsym(embed.so, NSOMOD_WILL_LOGIC_ENTRY) : NULL;
     embed.skipInterp = embed.so ? (nsomod_skip_interp_fn)dlsym(embed.so, NSOMOD_SKIP_INTERP_ENTRY) : NULL;
+    embed.hostSize = embed.so ? (nsomod_host_size_fn)dlsym(embed.so, NSOMOD_HOST_SIZE_ENTRY) : NULL;
+    embed.fillWindow = (embed.hostSize != NULL);
+    embed.frameTexture = embed.so ? (nsomod_frame_texture_fn)dlsym(embed.so, NSOMOD_FRAME_TEXTURE_ENTRY) : NULL;
+    embed.setTarget = embed.so ? (nsomod_set_target_fn)dlsym(embed.so, NSOMOD_SET_TARGET_ENTRY) : NULL;
+    embed.rumblePad = embed.so ? (nsomod_rumble_pad_fn)dlsym(embed.so, NSOMOD_RUMBLE_PAD_ENTRY) : NULL;
+    embed.inputPads = embed.so ? (nsomod_input_pads_fn)dlsym(embed.so, NSOMOD_INPUT_PADS_ENTRY) : NULL;
+    embed.frameDt = embed.so ? (nsomod_frame_dt_fn)dlsym(embed.so, NSOMOD_FRAME_DT_ENTRY) : NULL;
+    embed.raylibVersion = embed.so ? (nsomod_raylib_version_fn)dlsym(embed.so, NSOMOD_RAYLIB_VERSION_ENTRY) : NULL;
+    embed.gameFps = embed.so ? (nsomod_game_fps_fn)dlsym(embed.so, NSOMOD_GAME_FPS_ENTRY) : NULL;
+    Portset_SetGameFps(embed.gameFps != NULL);   /* the HUD toggle is only offered when this exists */
+    /* a GPU-drawn port is placed by the window rules too (docs/PORT_CONTRACT.md 3) */
+    embed.fillWindow = (embed.hostSize != NULL || embed.frameTexture != NULL);
+}
+
+
+/* The real time the next frame() covers (nsomod_frame_dt); rewind keeps each frame's step. */
+static double embedRwDt[EMBED_RW_FRAMES];
+static inline void Embed_SendDt(double seconds)
+{
+    if (embed.frameDt && seconds > 0.0) embed.frameDt(seconds);
+}
+
+/* Cache the NSO window size only when a port starts or the window is resized.
+ * IsWindowResized() is raylib's one-shot flag, not a size poll. */
+static void Embed_PublishHostSize(int w, int h)
+{
+    char bw[16], bh[16];
+    if (w < 1 || h < 1) return;
+    embed.refreshHz = GetMonitorRefreshRate(GetCurrentMonitor());   /* start and resize only */
+    if (embed.hostW == w && embed.hostH == h) {
+        if (embed.hostSize) embed.hostSize(w, h);
+        if (embed.setTarget) embed.setTarget(w, h, embed.refreshHz);
+        return;
+    }
+    embed.hostW = w;
+    embed.hostH = h;
+    Portset_SetWindow(w, h);   /* the aspect options follow this window (start and resize only) */
+    snprintf(bw, sizeof bw, "%d", w);
+    snprintf(bh, sizeof bh, "%d", h);
+    setenv("NSO_WINDOW_WIDTH", bw, 1);
+    setenv("NSO_WINDOW_HEIGHT", bh, 1);
+    if (embed.hostSize) embed.hostSize(w, h);
+    if (embed.setTarget) embed.setTarget(w, h, embed.refreshHz);   /* + refresh rate */
+}
+
+static void Embed_CacheHostSize(void)
+{
+    Embed_PublishHostSize(GetScreenWidth(), GetScreenHeight());
+}
+
+static void Embed_PortsetSyncWideNow(void);
+static void Embed_SyncHostSize(void)
+{
+    if (!IsWindowResized()) return;
+    Embed_CacheHostSize();
+    Embed_PortsetSyncWideNow();   /* the window's aspect options changed: the port's widescreen switch follows */
+}
+
+static NsomodFrame Embed_CallFrame(const NsomodInput *in) { return Embed_CallFrameApi(embed.api, in); }
+
+static void Embed_AdoptFrameSize(int w, int h, int aspX, int aspY)
+{
+    Image img;
+    if (w <= 0 || h <= 0) return;
+    if (aspX > 0 && aspY > 0) { embed.aspX = aspX; embed.aspY = aspY; }
+    else embed.aspX = embed.aspY = 0;
+    if (embed.gpu) return;   /* zero-copy: embed.tex is gpuRt's (Embed_GpuFrame) */
+    if (w == embed.fbw && h == embed.fbh && embed.tex.id) return;
+    if (embed.tex.id) UnloadTexture(embed.tex);
+    img = GenImageColor(w, h, BLACK);
+    ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8);
+    embed.tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    SetTextureFilter(embed.tex, TEXTURE_FILTER_POINT);
+    embed.fbw = w;
+    embed.fbh = h;
+    embed.blurReady = false;
+}
+
+Rectangle Embed_Dest(EmbedScreen screen, float sw, float sh, int fw, int fh)
+{
+    if (embed.fillWindow)
+        return Embed_DestRectWindow(sw, sh, fw, fh, embed.nativeW, embed.nativeH, embed.aspX, embed.aspY);
+    return Embed_DestForScreen(screen, sw, sh, fw, fh);
 }
 
 
@@ -473,7 +817,9 @@ bool Embed_Start(const char *modulePath, const char *dataPath, const char *state
     snprintf(embed.data, sizeof(embed.data), "%s", dataPath);
     snprintf(embed.module, sizeof(embed.module), "%s", modulePath);
     embed.cfg = (NsomodConfig){ .data_path = embed.data, .sample_rate = EMBED_SAMPLE_RATE };
-    if (!embed.api || embed.api->version != NSOMOD_API_VERSION || embed.api->fb_w <= 0 || embed.api->fb_h <= 0
+    Embed_CacheHostSize();
+    if (!embed.api || embed.api->version < NSOMOD_API_VERSION_MIN || embed.api->version > NSOMOD_API_VERSION
+        || !Embed_RaylibVersionOk(embed.raylibVersion) || embed.api->fb_w <= 0 || embed.api->fb_h <= 0
         || (embed.api->channels != 1 && embed.api->channels != 2) || !embed.api->init(&embed.cfg)) {
         if (embed.so && !embed.reusedRetainedSo) dlclose(embed.so);
         free(embed.ring);
@@ -481,6 +827,7 @@ bool Embed_Start(const char *modulePath, const char *dataPath, const char *state
         return false;
     }
     embed.moduleInitialized = true;
+    Embed_PortsetSyncWideNow();   /* the port's widescreen switch follows its aspect setting */
     if (stateLoad && stateLoad[0] && !embed.api->state_load) {
         embed.api->shutdown();
         embed.moduleInitialized = false;
@@ -489,6 +836,8 @@ bool Embed_Start(const char *modulePath, const char *dataPath, const char *state
         memset(&embed, 0, sizeof(embed));
         return false;
     }
+    embed.nativeW = embed.api->fb_w;
+    embed.nativeH = embed.api->fb_h;
     embed.fbw = embed.api->fb_w;
     embed.fbh = embed.api->fb_h;
     embed.channels = embed.api->channels;
@@ -530,6 +879,8 @@ void Embed_Stop(void)
 {
     if (!embed.active) return;
     N64Pad_Rumble(0.0f);
+    for (int p = 1; p < N64PAD_MAX_RUMBLE; p++) N64Pad_RumblePad(p, 0.0f);
+    if (embedLoopFps != 60) { SetTargetFPS(60); embedLoopFps = 60; }   /* main.c's FPS */
     if (embed.loadThreadStarted) {
         pthread_join(embed.loadThread, NULL);
         embed.loadThreadStarted = false;
@@ -553,6 +904,12 @@ void Embed_Stop(void)
     }
     if (embed.audio) UnloadAudioStream(embed.stream);
     if (embed.ownAudioDevice) CloseAudioDevice();
+    if (embed.gpu) {   /* Zero-copy picture: embed.tex is gpuRt's; the RGB24 one waits in cpuTex */
+        UnloadRenderTexture(embed.gpuRt);
+        embed.gpuRt = (RenderTexture2D){ 0 };
+        embed.tex = embed.cpuTex;
+        embed.gpu = false;
+    }
     UnloadTexture(embed.tex);
     if (embed.blurA.id) { UnloadRenderTexture(embed.blurA); UnloadRenderTexture(embed.blurB); }
     for (int i = 0; i < EMBED_SLOTS; i++) if (embed.thumb[i].id) UnloadTexture(embed.thumb[i]);
@@ -572,7 +929,8 @@ void Embed_Unload(void)
 }
 
 bool Embed_IsActive(void) { return embed.active; }
-bool Embed_IsLeaving(void) { return embed.active && embed.quitting; }
+bool Embed_IsLeaving(void) { return embed.active && (embed.quitting || embed.closing); }
+bool Embed_IsClosing(void) { return embed.active && embed.closing; }
 bool Embed_NeedsFastExit(void) { return embedPersistentSeen; }
 bool Embed_IsParked(void) { return embed.active && embed.parked; }
 bool Embed_IsExternal(void) { return embed.active && embed.external; }
@@ -591,9 +949,10 @@ void Embed_Park(void)
     embed.portsetOpen = false;
     embed.portsetT = 0.0f;
     embed.quitting = false;
+    embed.closing = false;
     embed.externalResumeRequested = false;
     embed.externalRestartRequested = false;
-    embed.acc = 0.0;
+    embed.acc = 0.0; embed.dtPend = 0.0;
     embed.parked = true;
     SetExitKey(KEY_ESCAPE);   /* at Game Selection ESC quits NSO as usual (the game is closed first) */
 }
@@ -602,6 +961,7 @@ void Embed_Unpark(void)
 {
     if (!embed.active || !embed.parked) return;
     embed.parked = false;
+    Embed_CacheHostSize();
     SetExitKey(KEY_NULL);
     if (embed.audio && embed.blackT <= 0.0f && !embed.loadThreadStarted)
         ResumeAudioStream(embed.stream);
@@ -745,8 +1105,10 @@ static bool Embed_Reload(void)
     if (embed.api->keep_loaded) {
         embed.api->shutdown();
         embed.moduleInitialized = false;
+        Embed_CacheHostSize();
         if (!embed.api->init(&embed.cfg)) return false;
         embed.moduleInitialized = true;
+        Embed_PortsetSyncWideNow();   /* the port's widescreen switch follows its aspect setting */
         embed.pendN = 0;
         embed.last = NULL;
         Rewind_LocalClear();
@@ -772,16 +1134,19 @@ static bool Embed_Reload(void)
     Embed_SnapBind();
     Embed_BindPort();
     const NsomodApi *api = get ? get() : NULL;
-    if (!api || api->version != NSOMOD_API_VERSION || api->fb_w != embed.fbw
-        || api->fb_h != embed.fbh || api->channels != embed.channels || !api->init) {
+    if (!api || api->version < NSOMOD_API_VERSION_MIN || api->version > NSOMOD_API_VERSION
+        || !Embed_RaylibVersionOk(embed.raylibVersion) || api->fb_w != embed.nativeW
+        || api->fb_h != embed.nativeH || api->channels != embed.channels || !api->init) {
         if (embed.so) dlclose(embed.so);
         embed.so = NULL;
         embed.api = NULL;
         return false;
     }
     embed.api = api;
+    Embed_CacheHostSize();
     if (!api->init(&embed.cfg)) return false;
     embed.moduleInitialized = true;
+    Embed_PortsetSyncWideNow();   /* the port's widescreen switch follows its aspect setting */
     embed.pendN = 0;
     embed.last = NULL;   /* the old copy's buffer */
     Rewind_LocalClear();
@@ -1332,7 +1697,13 @@ static void Embed_SaveSlot(int i)
         Embed_SetStatus("Suspend point save failed");
         return;
     }
-    if (embed.last) {
+    if (embed.gpu) {   /* Zero-copy picture: read the picture back once, for the slot's thumbnail */
+        Image img = Embed_GpuImage();
+        if (img.data) {
+            ExportImage(img, bmp);   /* Embed_GpuImage already flipped the readback upright */
+            UnloadImage(img);
+        }
+    } else if (embed.last) {
         Image img = { .data = (void *)embed.last, .width = embed.fbw, .height = embed.fbh,
                       .mipmaps = 1, .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8 };
         ExportImage(img, bmp);
@@ -1395,9 +1766,14 @@ static bool Embed_FinishLoad(void)
         return true;
     }
     NsomodInput none = { 0 };
-    NsomodFrame f = embed.api->frame(&none);
-    UpdateTexture(embed.tex, f.rgb24);
-    embed.last = f.rgb24;
+    Embed_SendDt(1.0 / (embed.fps > 0.0 ? embed.fps : 60.0));   /* the frame shown after a load: one game step */
+    NsomodFrame f = Embed_CallFrame(&none);
+    if (embed.frameTexture && Embed_GpuFrame(&f)) {}   /* zero-copy picture */
+    else if (f.rgb24 && !embed.gpu) {
+        Embed_AdoptFrameSize(f.width, f.height, f.aspect_x, f.aspect_y);
+        UpdateTexture(embed.tex, f.rgb24);
+        embed.last = f.rgb24;
+    }
     embed.blackT = EMBED_LOAD_SEC;
     Rewind_LocalClear();   /* the history led to the frame before the load */
     Embed_SetStatus("Suspend point loaded");
@@ -1594,6 +1970,15 @@ static void Embed_PsSave(void)
 {
     if (embed.cvar && embed.cvar->save) embed.cvar->save();
 }
+/* Portset_SyncWide for the running port, once its module is up (its CVars exist after init()). */
+static void Embed_PortsetSyncWideNow(void)
+{
+    if (!embed.moduleInitialized || !embed.cvar) return;
+    const PortsetTable *t = Portset_TableForPath(embed.data);
+    if (!t || !t->wideCvar || Embed_PsGetI(t->wideCvar, 0) == Portset_WideValue(Embed_PsGetI, Embed_PsGetF)) return;
+    Portset_SyncWide(t, Embed_PsGetI, Embed_PsGetF, Embed_PsSetI);
+    Embed_PsSave();
+}
 
 static int Embed_PortsetRows(int *out, int cap)
 {
@@ -1683,6 +2068,7 @@ static void Embed_PortsetStep(int dir)
     if (!t || embed.portsetSel < 0 || embed.portsetSel >= t->nitems) return;
     const PortsetItem *it = &t->items[embed.portsetSel];
     if (!Portset_Step(it, dir, Embed_PsGetI, Embed_PsGetF, Embed_PsSetI, Embed_PsSetF)) return;
+    Portset_SyncWide(t, Embed_PsGetI, Embed_PsGetF, Embed_PsSetI);   /* the port's widescreen switch */
     Embed_PsSave();
     Embed_PortsetClampSel();
     Sfx_Play(SFX_NAVIGATE);
@@ -1728,6 +2114,7 @@ static void Embed_PortsetInput(float dt, bool gp, bool end)
         if (embed.portsetHold >= EMBED_CRT_HOLD_SEC) {
             if (t->items[embed.portsetSel].type == PORTSET_RESET) Portset_ResetAll(t, Embed_PsSetI, Embed_PsSetF);
             else Portset_ResetItem(&t->items[embed.portsetSel], Embed_PsSetI, Embed_PsSetF);
+            Portset_SyncWide(t, Embed_PsGetI, Embed_PsGetF, Embed_PsSetI);
             Embed_PsSave();
             embed.portsetHoldDone = true;
             embed.portsetHold = 0.0f;
@@ -1743,6 +2130,7 @@ bool Embed_PortSetOpen(void) { return embed.active && embed.portsetOpen; }
 bool Embed_Update(float dt)
 {
     if (!embed.active) return false;
+    Embed_SyncHostSize();
     Embed_NavUpdate();
     if (embed.statusTimer > 0.0f) embed.statusTimer = fmaxf(0.0f, embed.statusTimer - dt);
     if (embed.external) {
@@ -1755,7 +2143,7 @@ bool Embed_Update(float dt)
     }
     if (embed.loadThreadStarted) {
         Embed_FinishLoad();
-        if (embed.loadThreadStarted) { embed.acc = 0.0; return true; }
+        if (embed.loadThreadStarted) { embed.acc = 0.0; embed.dtPend = 0.0; return true; }
     }
     bool gp = IsGamepadAvailable(0);
     /* Hosted child games open this menu themselves. The opening End/Guide
@@ -1770,11 +2158,11 @@ bool Embed_Update(float dt)
     if (embed.menuOpen) embed.menuT = fminf(1.0f, embed.menuT + st);
     else if (embed.menuT > 0.0f) {   /* exit animation: still paused */
         embed.menuT = fmaxf(0.0f, embed.menuT - st);
-        embed.acc = 0.0;
+        embed.acc = 0.0; embed.dtPend = 0.0;
         if (embed.menuT <= 0.0f && embed.loadSlot) { Embed_LoadSlot(embed.loadSlot - 1); embed.loadSlot = 0; }
         if (embed.menuT <= 0.0f && embed.external) {
-            if (embed.quitting) {
-                /* Keep the child paused; main parks it and may quit later. */
+            if (embed.quitting || embed.closing) {
+                /* Keep the child paused; main parks it, and closes it when closing. */
                 embed.externalResult = EMBED_EXTERNAL_QUIT;
                 return false;
             }
@@ -1789,20 +2177,20 @@ bool Embed_Update(float dt)
                 return false;
             }
         }
-        if (embed.menuT <= 0.0f && embed.quitting) return false;
+        if (embed.menuT <= 0.0f && (embed.quitting || embed.closing)) return false;
         if (embed.menuT <= 0.0f && embed.audio && embed.blackT <= 0.0f && !embed.loadThreadStarted)
             ResumeAudioStream(embed.stream);
         return true;
     }
     if (embed.blackT > 0.0f) {   /* suspend point loading: still paused */
         embed.blackT = fmaxf(0.0f, embed.blackT - dt);
-        embed.acc = 0.0;
+        embed.acc = 0.0; embed.dtPend = 0.0;
         if (embed.blackT <= 0.0f && embed.audio) ResumeAudioStream(embed.stream);
         return true;
     }
 
     if (embed.menuOpen) {   /* paused: no game frames */
-        embed.acc = 0.0;
+        embed.acc = 0.0; embed.dtPend = 0.0;
         if (embed.crtOpen) { Embed_CrtInput(dt, gp, toggle); return true; }
         if (embed.portsetOpen) { Embed_PortsetInput(dt, gp, toggle); return true; }
         if (toggle) {
@@ -1836,6 +2224,7 @@ bool Embed_Update(float dt)
         } else if (ok) {
             Sfx_Play(SFX_CLICK);
             if (embed.menuSel == EMBED_MENU_QUIT) embed.quitting = true;
+            if (embed.menuSel == EMBED_MENU_CLOSE) embed.closing = true;
             if (embed.menuSel == EMBED_MENU_RESTART) {
                 if (embed.external) embed.externalRestartRequested = true;
                 else if (!Embed_Reload()) return false;
@@ -1854,14 +2243,30 @@ bool Embed_Update(float dt)
     if (embed.skipInterp) embed.skipInterp(rwFf || rwBack);
     double paceFps = (embed.presentFps && !rwFf && !rwBack && !rwPaused) ? embed.presentFps() : embed.fps;
     if (paceFps < 1.0) paceFps = embed.fps;
-    int n = Embed_PaceFrames(&embed.acc, dt, paceFps);
-    if (rwPaused) { n = 0; embed.acc = 0.0; }
+    {   /* Zero-copy picture: a game above 60 fps (its FPS setting) draws every one of its frames: NSO's loop runs at
+         * that rate (at most the display's refresh), and back at 60 (main.c FPS) otherwise */
+        int want = 60;
+        if (embed.frameTexture && paceFps > 60.0) {
+            int hz = embed.refreshHz;
+            want = (int)(paceFps + 0.5);
+            if (hz >= 60 && want > hz) want = hz;
+        }
+        if (want != embedLoopFps) { SetTargetFPS(want); embedLoopFps = want; }
+    }
+    int n = Embed_PaceFramesMax(&embed.acc, dt, paceFps, Embed_PaceMax(paceFps, embedLoopFps));
+    if (rwPaused) n = 0;
+    const double stepDt = Embed_FrameDt(&embed.dtPend, dt, n);   /* before fast forward multiplies n */
+    if (rwPaused) { embed.acc = 0.0; embed.dtPend = 0.0; }
     else if (rwFf) n *= EMBED_FF_SPEED;
     if (n > 0) {
         NsomodInput p1 = Embed_ReadPad();
+        if (embed.inputPads) {   /* Zero-copy picture: players 2-4 on gamepads 2-4 */
+            NsomodInput pads[4] = { p1, Embed_ReadExtraPad(1), Embed_ReadExtraPad(2), Embed_ReadExtraPad(3) };
+            embed.inputPads(pads, 4);
+        }
         NsomodFrame f = { 0 };
         for (int i = 0; i < n; i++) {
-            if (!embed.ring) { f = embed.api->frame(&p1); continue; }
+            if (!embed.ring) { Embed_SendDt(stepDt); f = Embed_CallFrame(&p1); continue; }
             Rewind_LocalCtl(&rwPaused, &rwBack, &rwFf);   /* a step stops by itself */
             if (rwPaused) break;
             size_t sz = embed.snap->size;
@@ -1878,8 +2283,14 @@ bool Embed_Update(float dt)
                 if (embed.rwFrame != from) {
                     NsomodInput none = { 0 };
                     if (embed.snap->load(embed.ring + (size_t)(embed.rwFrame % EMBED_RW_FRAMES) * sz)) {
-                        f = embed.api->frame(&none);
-                        Rewind_LocalShow(f.rgb24, f.width, f.height);
+                        Embed_SendDt(embedRwDt[embed.rwFrame % EMBED_RW_FRAMES]);   /* the step it had */
+                        f = Embed_CallFrame(&none);
+                        if (embed.frameTexture) {   /* zero-copy: the picture is on the GPU */
+                            int rw_, rh_;
+                            Embed_GpuFrame(&f);
+                            const unsigned char *px = Embed_GpuRewindPixels(&rw_, &rh_);
+                            if (px) Rewind_LocalShow(px, rw_, rh_);
+                        } else Rewind_LocalShow(f.rgb24, f.width, f.height);
                     } else {   /* older than the game's history: stay here, nothing more to rewind */
                         embed.rwFrame = from;
                         Rewind_LocalClear();
@@ -1889,16 +2300,30 @@ bool Embed_Update(float dt)
                 break;
             }
             bool logic = !embed.willLogic || embed.willLogic();
-            if (logic) embed.snap->save(embed.ring + (size_t)((embed.rwFrame + 1) % EMBED_RW_FRAMES) * sz);
-            f = embed.api->frame(&p1);
+            if (logic) {
+                embed.snap->save(embed.ring + (size_t)((embed.rwFrame + 1) % EMBED_RW_FRAMES) * sz);
+                embedRwDt[(embed.rwFrame + 1) % EMBED_RW_FRAMES] = stepDt;
+            }
+            Embed_SendDt(stepDt);
+            f = Embed_CallFrame(&p1);
             if (logic) {
                 embed.rwFrame++;
-                Rewind_LocalPublish(f.rgb24, f.width, f.height, false);
+                if (embed.frameTexture) {   /* Zero-copy picture: read a picture back only for a thumbnail */
+                    int rw_, rh_;
+                    const unsigned char *px = NULL;
+                    if (Rewind_LocalPixelsDue()) { Embed_GpuFrame(&f); px = Embed_GpuRewindPixels(&rw_, &rh_); }
+                    if (px) Rewind_LocalPublish(px, rw_, rh_, false);
+                    else Rewind_LocalPublishCount();
+                } else Rewind_LocalPublish(f.rgb24, f.width, f.height, false);
             }
             fast |= rwFf;
         }
-        if (embed.rumble) N64Pad_Rumble(embed.rumble());   /* held N64PAD_HOLD_MS: stops when frames stop */
-        if (f.rgb24) {
+        if (embed.rumblePad)   /* each player's motor on that player's pad */
+            for (int p = 0; p < N64PAD_MAX_RUMBLE; p++) N64Pad_RumblePad(p, embed.rumblePad(p));
+        else if (embed.rumble) N64Pad_Rumble(embed.rumble());   /* held N64PAD_HOLD_MS: stops when frames stop */
+        if (embed.frameTexture && Embed_GpuFrame(&f)) {}   /* zero-copy picture; else its rgb24, if any */
+        else if (f.rgb24 && !embed.gpu) {
+            Embed_AdoptFrameSize(f.width, f.height, f.aspect_x, f.aspect_y);
             UpdateTexture(embed.tex, f.rgb24);
             embed.last = f.rgb24;
         }
@@ -1939,10 +2364,10 @@ static void Embed_BuildBlur(Shader sh, int loc)
     SetTextureFilter(embed.tex, TEXTURE_FILTER_BILINEAR);
     BeginTextureMode(embed.blurA);
     ClearBackground(BLACK);
-    DrawTexturePro(embed.tex, (Rectangle){ 0, 0, (float)embed.fbw, (float)embed.fbh },
+    DrawTexturePro(embed.tex, Embed_TexSrc(),
                    (Rectangle){ EMBED_BLUR_PAD, EMBED_BLUR_PAD, EMBED_BLUR_W, EMBED_BLUR_H }, (Vector2){ 0 }, 0.0f, WHITE);
     EndTextureMode();
-    SetTextureFilter(embed.tex, embed.external && crtSession.rawFrames ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
+    SetTextureFilter(embed.tex, embed.gpu || (embed.external && crtSession.rawFrames) ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);   /* Zero-copy picture: a detail texture is scaled down */
     if (sh.id > 0 && loc >= 0)
         for (int k = 1; k <= 3; k++) {
             Embed_BlurPass(embed.blurB, embed.blurA, sh, loc, (float)k, 0.0f);
@@ -2003,7 +2428,7 @@ static bool Embed_CrtScan(EmbedScreen sc) { return sc.scanlines; }
 
 static void DrawTexturePro_OrCrt(bool crt, EmbedScreen sc, Rectangle dst)
 {
-    Rectangle src = { 0, 0, (float)embed.fbw, (float)embed.fbh };
+    Rectangle src = Embed_TexSrc();
     if (crt) CrtGeom_Draw(embed.tex, src, dst, Embed_CrtScan(sc), WHITE);
     else DrawTexturePro(embed.tex, src, dst, (Vector2){ 0 }, 0.0f, WHITE);
 }
@@ -2046,13 +2471,17 @@ static void Embed_DrawCrt(Font font, EmbedScreen screen, const char *const text[
     /* preview: the picture as it will look, CRT Geometry with the values being edited */
     Rectangle area = { roundf(1040.0f * k) + ox, roundf(240.0f * k), roundf(800.0f * k), roundf(600.0f * k) };
     Texture2D tex = embed.tex;
-    Rectangle src = { 0, 0, (float)embed.fbw, (float)embed.fbh };
+    Rectangle src = Embed_TexSrc();
     bool raw = !embed.external || crtSession.rawFrames;   /* the capture of a rawFrames port is unfiltered */
     if (!raw && Rewind_LiveFrame(&tex, &src)) raw = true;
-    Rectangle fit = Embed_DestForScreen(screen, area.width, area.height, (int)src.width, (int)src.height);
+    int srcW = (int)(src.width < 0.0f ? -src.width : src.width);
+    int srcH = (int)(src.height < 0.0f ? -src.height : src.height);
+    if (srcW < 1) srcW = 1;
+    if (srcH < 1) srcH = 1;
+    Rectangle fit = Embed_Dest(screen, area.width, area.height, srcW, srcH);
     if (fit.width > area.width || fit.height > area.height) {   /* a window-sized capture: shrink it into the box */
-        float sc = fminf(area.width / src.width, area.height / src.height);
-        fit = (Rectangle){ 0, 0, floorf(src.width * sc), floorf(src.height * sc) };
+        float sc = fminf(area.width / (float)srcW, area.height / (float)srcH);
+        fit = (Rectangle){ 0, 0, floorf((float)srcW * sc), floorf((float)srcH * sc) };
         fit.x = floorf((area.width - fit.width) * 0.5f);
         fit.y = floorf((area.height - fit.height) * 0.5f);
     }
@@ -2123,13 +2552,17 @@ static void Embed_DrawPortSet(Font font, EmbedScreen screen, float k, float divX
     }
     Rectangle area = { roundf(1040.0f * k) + ox, roundf(240.0f * k), roundf(800.0f * k), roundf(600.0f * k) };
     Texture2D tex = embed.tex;
-    Rectangle src = { 0, 0, (float)embed.fbw, (float)embed.fbh };
+    Rectangle src = Embed_TexSrc();
     bool raw = !embed.external || crtSession.rawFrames;
     if (!raw && Rewind_LiveFrame(&tex, &src)) raw = true;
-    Rectangle fit = Embed_DestForScreen(screen, area.width, area.height, (int)src.width, (int)src.height);
+    int srcW = (int)(src.width < 0.0f ? -src.width : src.width);
+    int srcH = (int)(src.height < 0.0f ? -src.height : src.height);
+    if (srcW < 1) srcW = 1;
+    if (srcH < 1) srcH = 1;
+    Rectangle fit = Embed_Dest(screen, area.width, area.height, srcW, srcH);
     if (fit.width > area.width || fit.height > area.height) {
-        float sc = fminf(area.width / src.width, area.height / src.height);
-        fit = (Rectangle){ 0, 0, floorf(src.width * sc), floorf(src.height * sc) };
+        float sc = fminf(area.width / (float)srcW, area.height / (float)srcH);
+        fit = (Rectangle){ 0, 0, floorf((float)srcW * sc), floorf((float)srcH * sc) };
         fit.x = floorf((area.width - fit.width) * 0.5f);
         fit.y = floorf((area.height - fit.height) * 0.5f);
     }
@@ -2142,6 +2575,20 @@ static void Embed_DrawPortSet(Font font, EmbedScreen screen, float k, float divX
     DrawRectangleLinesEx(area, fmaxf(1.0f, roundf(2.0f * k)), Fade(panel, a));
 }
 
+static void Embed_DrawGameFps(Font font, Rectangle dst)
+{
+    if (!Embed_GameFpsOn(embed.gameFps, Embed_PsGetI(PORTSET_CVAR_GAME_FPS, 0))) return;
+    if (dst.width < 1.0f || dst.height < 1.0f) return;
+    const char *s = TextFormat("%d FPS", Embed_GameFpsCount(embed.gameFps()));
+    float fs = fmaxf(16.0f, dst.height * 0.045f);
+    Vector2 m = MeasureTextEx(font, s, fs, 0.0f);
+    Rectangle box = Embed_GameFpsBox(dst, m.x, m.y);
+    float pad = m.y * 0.35f;
+    DrawRectangleRec((Rectangle){ box.x - pad * 0.5f, box.y - pad * 0.25f,
+                                  box.width + pad, box.height + pad * 0.5f }, Fade(BLACK, 0.72f));
+    DrawTextEx(font, s, (Vector2){ box.x, box.y }, fs, 0.0f, WHITE);
+}
+
 void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_COUNT], Shader blur, int blurDirLoc)
 {
     if (!embed.active) return;
@@ -2149,7 +2596,7 @@ void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_
     float k = sh / 1080.0f;
     float a = Embed_MenuOpacity();
     ClearBackground(BLACK);
-    Rectangle dst = Embed_DestForScreen(screen, sw, sh, embed.fbw, embed.fbh);
+    Rectangle dst = Embed_Dest(screen, sw, sh, embed.fbw, embed.fbh);
     bool crt = Embed_UseCrt(screen);
     DrawTexturePro_OrCrt(crt, screen, dst);
     if (screen.scanlines && !crt) {   /* a dark band under every NES line */
@@ -2158,6 +2605,7 @@ void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_
             DrawRectangleRec((Rectangle){ dst.x, dst.y + y * lh + lh * 0.6f, dst.width, fmaxf(1.0f, lh * 0.4f) },
                              Fade(BLACK, 0.35f * (1.0f - a)));
     }
+    if (!embed.loadThreadStarted) Embed_DrawGameFps(font, dst);   /* on top of the picture, under the menu */
     if (embed.blackT > 0.0f) DrawRectangle(0, 0, (int)sw, (int)sh, Fade(BLACK, Embed_LoadBlack(embed.blackT)));
     if (embed.loadThreadStarted) {
         const float fs = fmaxf(24.0f, sh * 0.045f);
@@ -2233,17 +2681,17 @@ void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_
 void Embed_DrawBack(EmbedScreen screen, Rectangle card, float t)
 {
     if (!embed.active) return;
-    Rectangle a = Embed_DestForScreen(screen, (float)GetScreenWidth(), (float)GetScreenHeight(),
+    Rectangle a = Embed_Dest(screen, (float)GetScreenWidth(), (float)GetScreenHeight(),
                                  embed.fbw, embed.fbh);
     float q = 1.0f - t;
     Embed_DrawZoomCrt(embed.tex, a, card, 1.0f - Embed_BackEase(t), q * q, 0.35f * q,
-                      Embed_UseCrt(screen), Embed_CrtScan(screen));
+                      Embed_UseCrt(screen), Embed_CrtScan(screen), embed.gpu);
 }
 
 void Embed_DrawExternalResumeFrame(EmbedScreen screen)
 {
     if (!embed.active || !embed.external) return;
-    Rectangle dst = Embed_DestForScreen(screen, (float)GetScreenWidth(), (float)GetScreenHeight(),
+    Rectangle dst = Embed_Dest(screen, (float)GetScreenWidth(), (float)GetScreenHeight(),
                                    embed.fbw, embed.fbh);
     ClearBackground(BLACK);
     DrawTexturePro_OrCrt(Embed_UseCrt(screen), screen, dst);

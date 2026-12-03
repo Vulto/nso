@@ -192,7 +192,7 @@ static void push_audio(void) {
 }
 
 static NsomodFrame smw_frame(const NsomodInput *p1) {
-    NsomodFrame f = { M.rgb, FB_W, FB_H };
+    NsomodFrame f = { M.rgb, FB_W, FB_H, 0, 0 };
     if (!M.live) return f;
     M.guard = true;
     if (setjmp(M.jb)) { M.guard = false; M.live = false; return f; }

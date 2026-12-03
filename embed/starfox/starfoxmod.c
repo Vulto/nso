@@ -246,7 +246,7 @@ static void queue_audio(void) {
 
 static NsomodFrame starfox_frame(const NsomodInput *input) {
   static uint8_t rgb[FB_W * FB_H * 3];
-  NsomodFrame frame = { rgb, FB_W, FB_H };
+  NsomodFrame frame = { rgb, FB_W, FB_H, 0, 0 };
   if (!M.live) return frame;
 
   M.guard = true;

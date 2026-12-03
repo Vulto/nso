@@ -501,7 +501,7 @@ static bool Nso_Init(const NsomodConfig *cfg)
 
 static NsomodFrame Nso_Frame(const NsomodInput *p1)
 {
-    NsomodFrame fr = { N.fb, FB_W, FB_H };
+    NsomodFrame fr = { N.fb, FB_W, FB_H, 0, 0 };
     if (!N.live) return fr;
     uint32_t in = 0;
     if (p1) {

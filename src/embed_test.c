@@ -7,6 +7,30 @@
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
+static const uint8_t fakePixels[4] = { 1, 2, 3, 4 };
+static NsomodFrameV2 FakeFrameV2(const NsomodInput *p) { (void)p; return (NsomodFrameV2){ fakePixels, 640, 480 }; }
+static NsomodFrame FakeFrameV3(const NsomodInput *p) { (void)p; return (NsomodFrame){ fakePixels, 1920, 1080, 16, 9 }; }
+static float FakeGameFps(void) { return 59.6f; }
+
+/* API v3 fake module exports: the raylib it was built against, and a frame-time recorder. */
+static const char *FakeRaylibSame(void) { return RAYLIB_VERSION; }
+static const char *FakeRaylibOther(void) { return "0.0-other"; }
+static const char *FakeRaylibNull(void) { return NULL; }
+static double fakeDtSum, fakeDtLast;
+static int fakeDtCalls;
+static void FakeFrameDt(double s) { fakeDtSum += s; fakeDtLast = s; fakeDtCalls++; }
+
+/* NSO's run loop as embed.h runs it, without the GL parts: one tick of `loopDt` seconds at game rate
+ * `fps` and loop rate `loopFps`; nsomod_frame_dt before every frame(). Returns frames run. */
+static int FakeTick(double *acc, double *pend, double loopDt, double fps, int loopFps, int ffMul, nsomod_frame_dt_fn dtFn)
+{
+    int n = Embed_PaceFramesMax(acc, loopDt, fps, Embed_PaceMax(fps, loopFps));
+    double step = Embed_FrameDt(pend, loopDt, n);
+    n *= ffMul;
+    for (int i = 0; i < n; i++) dtFn(step);
+    return n;
+}
+
 static bool RectIs(Rectangle r, float x, float y, float w, float h)
 {
     return r.x == x && r.y == y && r.width == w && r.height == h;
@@ -35,6 +59,47 @@ int main(void)
     CHECK(RectIs(Embed_DestForScreen((EmbedScreen){ false, true, true, false }, 1920, 1080, 256, 240), 240, 0, 1440, 1080));
     CHECK(RectIs(Embed_DestForScreen((EmbedScreen){ true, true, false, false }, 1920, 1080, 256, 240), 448, 60, 1024, 960));
 
+    /* PC ports (docs/PORT_CONTRACT.md). Args: window, frame, native frame, reported aspect.
+     * Native 4:3 N64 320x240: the largest whole-number scale, 4x = 1280x960 centred in 1080p. */
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 320, 240, 320, 240, 0, 0), 320, 60, 1280, 960));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 320, 240, 320, 240, 4, 3), 320, 60, 1280, 960));
+    /* internal resolution (bigger frame, same aspect) never changes the displayed size */
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 640, 480, 320, 240, 0, 0), 320, 60, 1280, 960));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 1280, 960, 320, 240, 4, 3), 320, 60, 1280, 960));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 2560, 1920, 320, 240, 0, 0), 320, 60, 1280, 960));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 3840, 2880, 320, 240, 4, 3), 320, 60, 1280, 960));
+    /* a module that still declares 640x480 as its native frame (2x): same picture in 1080p */
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 640, 480, 640, 480, 0, 0), 320, 60, 1280, 960));
+    /* other windows: whole-number steps follow the window, not a fixed size */
+    CHECK(RectIs(Embed_DestRectWindow(2560, 1440, 320, 240, 320, 240, 0, 0), 320, 0, 1920, 1440));
+    CHECK(RectIs(Embed_DestRectWindow(1366, 768, 320, 240, 320, 240, 0, 0), 203, 24, 960, 720));
+    CHECK(RectIs(Embed_DestRectWindow(3840, 2160, 320, 240, 320, 240, 0, 0), 480, 0, 2880, 2160));
+    /* below 1x it scales down to fit instead of overflowing */
+    CHECK(RectIs(Embed_DestRectWindow(300, 200, 320, 240, 320, 240, 0, 0), 17, 0, 266, 200));
+    /* widescreen: a frame at the window's aspect fills it edge to edge, whatever its size */
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 1920, 1080, 320, 240, 0, 0), 0, 0, 1920, 1080));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 1920, 1080, 320, 240, 16, 9), 0, 0, 1920, 1080));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 1280, 720, 320, 240, 0, 0), 0, 0, 1920, 1080));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 960, 540, 320, 240, 16, 9), 0, 0, 1920, 1080));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 3840, 2160, 320, 240, 0, 0), 0, 0, 1920, 1080));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 640, 480, 320, 240, 16, 9), 0, 0, 1920, 1080));   /* reported aspect wins */
+    CHECK(RectIs(Embed_DestRectWindow(1366, 768, 1366, 768, 320, 240, 0, 0), 0, 0, 1366, 768));
+    CHECK(RectIs(Embed_DestRectWindow(2560, 1080, 2560, 1080, 320, 240, 0, 0), 0, 0, 2560, 1080));   /* a 21:9-ish window */
+    /* between 4:3 and the window (16:10): full height, bars at the sides; wider than the window: full width */
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 1728, 1080, 320, 240, 16, 10), 96, 0, 1728, 1080));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 2520, 1080, 320, 240, 0, 0), 0, 129, 1920, 822));
+    CHECK(RectIs(Embed_DestRectWindow(2560, 1080, 1920, 1080, 320, 240, 16, 9), 320, 0, 1920, 1080));
+    CHECK(RectIs(Embed_DestRectWindow(1920, 1080, 0, 0, 320, 240, 0, 0), 0, 0, 0, 0));
+    {   /* a version 2 module (frame without aspect) and a version 3 one are both called right */
+        NsomodApi v2 = { .version = 2, .fb_w = 640, .fb_h = 480,
+                         .frame = (NsomodFrame (*)(const NsomodInput *))(void (*)(void))FakeFrameV2 };
+        NsomodApi v3 = { .version = 3, .fb_w = 320, .fb_h = 240, .frame = FakeFrameV3 };
+        NsomodInput none = { 0 };
+        NsomodFrame a = Embed_CallFrameApi(&v2, &none), b = Embed_CallFrameApi(&v3, &none);
+        CHECK(a.rgb24 == fakePixels && a.width == 640 && a.height == 480 && a.aspect_x == 0 && a.aspect_y == 0);
+        CHECK(b.rgb24 == fakePixels && b.width == 1920 && b.height == 1080 && b.aspect_x == 16 && b.aspect_y == 9);
+    }
+
     /* 60 FPS ticks give ~60.0988 game frames per second, never more than 2
      * per tick, and a stall is dropped instead of fast-forwarded. */
     double acc = 0.0;
@@ -50,6 +115,70 @@ int main(void)
     CHECK(acc < 1.0 / NES_FPS);
     acc = 0.0;
     CHECK(Embed_PaceFrames(&acc, 0.001, NES_FPS) == 0);
+
+    /* flip_y: true = bottom-up GL rows (a RenderTexture) -> negative source height on a top-left
+     * canvas; false = top-down (a regular Texture2D) -> positive. The GPU copy uses this; the
+     * host RenderTexture is then presented with flip_y true. */
+    CHECK(RectIs(Embed_TextureSrc(320, 240, false), 0, 0, 320, 240));
+    CHECK(RectIs(Embed_TextureSrc(320, 240, true), 0, 0, 320, -240));
+    CHECK(RectIs(Embed_TextureSrc(1920, 1080, false), 0, 0, 1920, 1080));
+    CHECK(RectIs(Embed_TextureSrc(1920, 1080, true), 0, 0, 1920, -1080));
+    CHECK(Embed_TextureSrc(64, 32, true).height == -Embed_TextureSrc(64, 32, false).height);
+
+    /* nsomod_game_fps: a fake module that exports it, and one that does not. */
+    CHECK(Embed_GameFpsOn(FakeGameFps, 1) && !Embed_GameFpsOn(FakeGameFps, 0));
+    CHECK(!Embed_GameFpsOn(NULL, 1) && !Embed_GameFpsOn(NULL, 0));   /* missing export: nothing is drawn */
+    CHECK(Embed_GameFpsCount(59.4f) == 59 && Embed_GameFpsCount(59.5f) == 60);
+    CHECK(Embed_GameFpsCount(0.0f) == 0 && Embed_GameFpsCount(-3.0f) == 0);
+    CHECK(Embed_GameFpsCount(FakeGameFps()) == 60);
+    {
+        Rectangle d = { 320, 60, 1280, 960 }, b = Embed_GameFpsBox(d, 80, 40);
+        CHECK(RectIs(b, 320 + 1280 - 80 - 14, 60 + 14, 80, 40));   /* top-right of the picture, pad = 0.35*h */
+        Rectangle d2 = { 0, 0, 640, 480 }, b2 = Embed_GameFpsBox(d2, 40, 20);
+        CHECK(RectIs(b2, 640 - 40 - 7, 7, 40, 20));   /* scales with the dest, not a 1080p pixel */
+    }
+
+    /* API v3 frames per tick: 2 while the game is no faster than the loop; above it, every frame */
+    CHECK(Embed_PaceMax(60.0, 60) == 2 && Embed_PaceMax(NES_FPS, 60) == 2 && Embed_PaceMax(30.0, 60) == 2);
+    CHECK(Embed_PaceMax(120.0, 60) == 3 && Embed_PaceMax(240.0, 60) == 5 && Embed_PaceMax(360.0, 144) == 4);
+    CHECK(Embed_PaceMax(120.0, 0) == 2 && Embed_PaceMax(1e6, 60) == 16);
+    acc = 0.0;
+    CHECK(Embed_PaceFramesMax(&acc, 1.0 / 60.0, 240.0, 5) == 4);
+    acc = 0.0;
+    CHECK(Embed_PaceFramesMax(&acc, 5.0, 240.0, 5) == 5 && acc == 0.0);   /* a stall is dropped */
+
+    /* nsomod_raylib_version: missing = not checked; same string = ok; another or NULL = refused */
+    CHECK(Embed_RaylibVersionOk(NULL));
+    CHECK(Embed_RaylibVersionOk(FakeRaylibSame));
+    CHECK(!Embed_RaylibVersionOk(FakeRaylibOther));
+    CHECK(!Embed_RaylibVersionOk(FakeRaylibNull));
+
+    /* nsomod_frame_dt with a fake module: the game's logic gets the real time, at any rate */
+    {
+        double pend = 0.0;
+        acc = 0.0; fakeDtSum = 0.0; fakeDtCalls = 0;   /* 60 fps game, 60 Hz loop: 1/60 per frame */
+        for (int t = 0; t < 600; t++) FakeTick(&acc, &pend, 1.0 / 60.0, 60.0, 60, 1, FakeFrameDt);
+        CHECK(fakeDtCalls >= 599 && fakeDtCalls <= 601 && fabs(fakeDtSum - 10.0) < 1e-6);
+        CHECK(fabs(fakeDtLast - 1.0 / 60.0) < 1e-9);
+        acc = pend = 0.0; fakeDtSum = 0.0; fakeDtCalls = 0;   /* 30 fps game: a frame every other tick, 1/30 */
+        for (int t = 0; t < 600; t++) FakeTick(&acc, &pend, 1.0 / 60.0, 30.0, 60, 1, FakeFrameDt);
+        CHECK(fakeDtCalls >= 299 && fakeDtCalls <= 301 && fabs(fakeDtSum - 10.0) < 1.0 / 30.0 + 1e-6);
+        CHECK(fabs(fakeDtLast - 1.0 / 30.0) < 1e-9);
+        acc = pend = 0.0; fakeDtSum = 0.0; fakeDtCalls = 0;   /* 240 fps game on a 60 Hz display: 4 per tick */
+        for (int t = 0; t < 600; t++) CHECK(FakeTick(&acc, &pend, 1.0 / 60.0, 240.0, 60, 1, FakeFrameDt) >= 3);
+        CHECK(fakeDtCalls >= 2399 && fakeDtCalls <= 2401 && fabs(fakeDtSum - 10.0) < 1e-6);
+        CHECK(fabs(fakeDtLast - 1.0 / 240.0) < 1e-9);
+        acc = pend = 0.0; fakeDtSum = 0.0; fakeDtCalls = 0;   /* 120 fps game, 120 Hz loop: 1 per tick */
+        for (int t = 0; t < 1200; t++) FakeTick(&acc, &pend, 1.0 / 120.0, 120.0, 120, 1, FakeFrameDt);
+        CHECK(fakeDtCalls >= 1199 && fakeDtCalls <= 1201 && fabs(fakeDtSum - 10.0) < 1e-6);
+        acc = pend = 0.0; fakeDtSum = 0.0; fakeDtCalls = 0;   /* fast forward: more frames, the same step */
+        for (int t = 0; t < 60; t++) FakeTick(&acc, &pend, 1.0 / 60.0, 60.0, 60, 4, FakeFrameDt);
+        CHECK(fakeDtCalls >= 59 * 4 && fabs(fakeDtLast - 1.0 / 60.0) < 1e-9);
+        acc = pend = 0.0;   /* a long stall gives at most 0.1 s */
+        CHECK(Embed_FrameDt(&pend, 5.0, 2) == 0.05 && pend == 0.0);
+        CHECK(Embed_FrameDt(&pend, 0.004, 0) == 0.0 && Embed_FrameDt(&pend, 0.004, 1) == 0.008);
+        CHECK(Embed_FrameDt(&pend, 0.5, 0) == 0.0 && pend == 0.1);   /* idle ticks keep at most 0.1 s too */
+    }
 
     if (fails) return 1;
     /* menu ease: 0 -> 1, monotonic, clamped, ease-out (ahead of linear) */

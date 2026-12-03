@@ -8,7 +8,7 @@ Primary implementation references:
 - `src/nso.h` — `GameEntry`, `NsoRomImport`, path/config helpers
 - `src/main.c` — data root, launch dispatch, `EMBED`/child lifecycle, external-menu signal handling
 - `src/embed.h` — embedded host, pacing, audio pump, pause/load UI, suspend slots, external bridge host side (`EMBED_IMPLEMENTATION` compiled in `main.c`)
-- `embed/nsomod.h` — in-process module ABI (`NSOMOD_API_VERSION`, currently **2**)
+- `embed/nsomod.h` — in-process module ABI (`NSOMOD_API_VERSION`, currently **3**; NSO also loads **2**)
 - `src/savestate.h` — save-state file naming and paired `.sav/.bmp` operations
 - `src/launch.h` — process spawn, env helpers, ROM import
 - `src/menu_launcher.c` — generic Linux/X11 child window/process-group menu launcher
@@ -104,12 +104,20 @@ Applies to all integrations unless a clause is explicitly mode-specific.
 
 ---
 
-## 5. In-process embedded module contract (`embed/nsomod.h`, ABI v2)
+## 5. In-process embedded module contract (`embed/nsomod.h`, ABI v3)
 
 ### 5.1 Required export and identity
 - Module **MUST** export: `const NsomodApi *nsomod_get_api(void)` (symbol name `NSOMOD_ENTRY`).
-- `api->version == NSOMOD_API_VERSION` (currently `2`).
+- `api->version` is `NSOMOD_API_VERSION_MIN` (`2`) .. `NSOMOD_API_VERSION` (`3`). Version 3 adds `aspect_x`/`aspect_y` to `NsomodFrame`; a version 2 module returns `NsomodFrameV2` and NSO reads it that way (aspect 0:0 = width:height). PC port display and everything else a PC port needs: `docs/PORT_CONTRACT.md`.
 - `fb_w > 0`, `fb_h > 0`, `fps > 0`, and valid audio declaration (`channels` 1 or 2 for `audio_pull` contract as used by host).
+- API v3 optional exports (each found with `dlsym`; missing = old behaviour), details in `embed/nsomod.h` and `docs/PORT_CONTRACT.md`:
+  - `const char *nsomod_raylib_version(void)`: the module's `RAYLIB_VERSION`; NSO refuses to start it when it differs from its own.
+  - `bool nsomod_frame_texture(NsomodTexture *out)`, `NsomodTexture{ unsigned id; int width, height; bool flip_y; }`: the picture as a GL texture in NSO's context after each `frame()`. `flip_y` true = rows are bottom-up (OpenGL's order); NSO draws it with a negative source height onto a top-left canvas, copies into its RenderTexture, and presents that RenderTexture with a negative source height. false = top-down. Readback only for rewind thumbnails and the suspend `.bmp`.
+  - `void nsomod_set_target(int width, int height, int refresh_hz)`: render limit and display refresh, with `nsomod_host_size` (start, resize).
+  - `void nsomod_frame_dt(double seconds)`: real time the next `frame()` covers, before every `frame()`.
+  - `void nsomod_input_pads(const NsomodInput *pads, int count)`: players 1-4, once per tick before its frames.
+  - `float nsomod_rumble_pad(int pad)`: per-player motor 0..1 (player 0 = `nsomod_rumble`'s pad).
+  - `float nsomod_game_fps(void)`: the game's logic frame rate, a rolling 1 s average (0 before the game runs). NSO can show it on the picture when the port setting `gNsoShowFps` is on (HUD group of the port settings page; the row is hidden if this export is missing).
 
 ### 5.2 `NsomodConfig`
 - `data_path`: resolved from `embedRomKey` (absolute if configured absolute, else under data root). Module interprets this as its required ROM file, asset/data directory, or save/data root **as documented by that integration**, but all persistent writes derived from runtime use **MUST** satisfy §7.
@@ -133,6 +141,7 @@ Applies to all integrations unless a clause is explicitly mode-specific.
 ### 5.6 Rendering/graphics constraints
 - Render to offscreen target owned by module (examples: GLX pbuffer/context in SM64, hidden Vulkan/RT surface in recomp adapters).
 - **MUST** save/restore host GL/GFX context and drawables around every host callback that touches graphics.
+- A PC port (`docs/PORT_CONTRACT.md` §1) instead draws with NSO's own raylib in NSO's context: it does not link raylib (the release `nso` exports raylib's API, `tools/raylib-dynlist.sh`), makes no raw GL, SDL or window calls, and hands its picture with `nsomod_frame_texture`.
 - **MUST NOT** present to or poll NSO's window system event queue as the game frontend.
 - Returned pixels are host-uploaded; module must ensure format/dimensions match declaration.
 
@@ -333,7 +342,7 @@ Select the narrowest viable mode that satisfies §3, §4, and §7.
 - [ ] Produce storage map proving §7 compliance.
 
 ### 11.2 Embedded module implementation
-- [ ] Implement `nsomod_get_api` and full ABI v2 struct.
+- [ ] Implement `nsomod_get_api` and the full ABI v3 struct (`NsomodFrame` with `aspect_x`/`aspect_y`).
 - [ ] Implement fixed-size offscreen rendering + RGB24 readback/export.
 - [ ] Save/restore host graphics context on all relevant paths (success/error/fatal).
 - [ ] Implement bounded pacing-compatible `frame` and `audio_pull`.

@@ -32,15 +32,26 @@ all: linux
 
 linux: nso nso-norumble.so
 
-nso: $(SRC) $(HDRS)
-	$(CC) $(CFLAGS) -pthread -o nso $(SRC) -lraylib -lm -ldl -lX11 -lXtst -lXext
+# Shared raylib (embed/nsomod.h): nso links raylib whole and exports raylib's API (and only it), so
+# a port module calls NSO's own raylib / rlgl in NSO's GL context without linking raylib itself.
+RAYLIB_INC ?= /usr/local/include
+RAYLIB_DYNLIST := build-release/raylib.dynlist
+RAYLIB_WHOLE := -Wl,--whole-archive -lraylib -Wl,--no-whole-archive
+RAYLIB_EXPORT := -Wl,--dynamic-list=$(RAYLIB_DYNLIST)
+
+$(RAYLIB_DYNLIST): tools/raylib-dynlist.sh $(RAYLIB_INC)/raylib.h $(RAYLIB_INC)/rlgl.h
+	mkdir -p build-release
+	sh tools/raylib-dynlist.sh $@ $(RAYLIB_INC)/raylib.h $(RAYLIB_INC)/rlgl.h
+
+nso: $(SRC) $(HDRS) $(RAYLIB_DYNLIST)
+	$(CC) $(CFLAGS) -pthread -o nso $(SRC) $(RAYLIB_WHOLE) $(RAYLIB_EXPORT) -lm -ldl -lX11 -lXtst -lXext
 
 # Self-contained binary: NSO UI assets (fonts, system cards, icons, UI
 # sounds) are embedded; scrapable game box arts/covers are not. raylib is
 # linked statically. glibc, OpenGL and X11 stay dynamic. Dev `nso` is unchanged.
 RELEASE_ASSETS := 	assets/fonts/NotoSansCJKkr-Regular.otf 	assets/fonts/SymbolsNerdFont-Regular.ttf 	assets/fonts/LICENSE-NotoSansCJK.txt 	assets/fonts/LICENSE-NerdFonts.txt 	assets/images/n64_controller.png 	assets/images/ui/download.png 	assets/images/ui/gamecube-lines.png 	assets/images/ui/gear.png 	assets/images/ui/gear1.png 	assets/images/ui/pad-gamecube.png 	assets/images/ui/pad-n64.png 	assets/images/ui/pad-nes.png 	assets/images/ui/pad-snes.png 	assets/images/systems/nes/nes.png 	assets/images/systems/snes/snes.png 	assets/images/systems/n64/n64.png 	assets/images/systems/gamecube/gamecube.png 	assets/images/systems/megadrive/megadrive.png 	assets/data/snes-titles.txt 	assets/data/gamecube-titles.txt 	assets/data/megadrive-titles.txt 	assets/sounds/navigate.ogg 	assets/sounds/click.ogg 	assets/sounds/pluck.ogg 	assets/sounds/coin.ogg 	assets/sounds/audio.ogg 	assets/sounds/snes_open.wav 	assets/sounds/nes_open.wav 	shaders/crtgeom.glsl
 
-RELEASE_LIBS := -L/usr/local/lib -Wl,-Bstatic -lraylib -Wl,-Bdynamic -lGL -lX11 -lXtst -lXext -lm -ldl -lpthread
+RELEASE_LIBS := -L/usr/local/lib -Wl,-Bstatic $(RAYLIB_WHOLE) -Wl,-Bdynamic $(RAYLIB_EXPORT) -lGL -lX11 -lXtst -lXext -lm -ldl -lpthread
 
 build-release/assets.pack: Makefile tools/pack-assets.py $(RELEASE_ASSETS)
 	mkdir -p build-release
@@ -54,7 +65,7 @@ RELEASE_NAME := nso-$(VERSION)-linux-x86_64
 
 release: dist/$(RELEASE_NAME).tar.gz
 
-dist/nso: $(SRC) $(HDRS) src/assetpack.c src/assetpack.h build-release/assets-pack.o
+dist/nso: $(SRC) $(HDRS) src/assetpack.c src/assetpack.h build-release/assets-pack.o $(RAYLIB_DYNLIST)
 	mkdir -p dist
 	$(CC) $(CFLAGS) -DNSO_RELEASE -DNSO_VERSION=\"$(VERSION)\" -pthread -o dist/nso $(SRC) src/assetpack.c 		build-release/assets-pack.o $(RELEASE_LIBS)
 
@@ -179,6 +190,13 @@ check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 	./hideanim_test
 	$(CC) $(CFLAGS) -o embed_test src/embed_test.c -lm
 	./embed_test
+	$(CC) $(CFLAGS) -fPIC -shared -o sharedrl_testmod.so src/sharedrl_testmod.c
+	# linked as dist/nso is (static raylib, its API exported); the dev nso uses libraylib.so if there is one
+	$(CC) $(CFLAGS) -pthread -o sharedrl_test src/sharedrl_test.c $(RELEASE_LIBS)
+	./sharedrl_test ./sharedrl_testmod.so
+	nm -D --defined-only sharedrl_test | grep -qw rlDrawRenderBatchActive   # exports rlgl
+	nm -D --defined-only sharedrl_test | grep -qw LoadRenderTexture         # and raylib
+	! nm -D --defined-only sharedrl_test | grep -qw main                    # and nothing of its own
 	$(CC) $(CFLAGS) -o sfx_test src/sfx_test.c -lraylib -lm
 	./sfx_test
 	$(CC) $(CFLAGS) -o sm64reloc_test embed/sm64/reloc_test.c
@@ -196,6 +214,7 @@ check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 
 check: src/gamesel_test.c src/gamesel.h tools/game_install.sh src/sneslist_test.c src/sneslist.h src/syslist.h assets/data/snes-titles.txt assets/data/gamecube-titles.txt assets/data/megadrive-titles.txt src/hide_test.c src/hide.h src/fav_test.c src/fav.h src/covers_test.c src/covers.h src/coverreveal_test.c src/coverreveal.h
 check: src/romid_test.c src/romid.h src/catpick.h src/portget_test.c src/portget.h
+check: $(RAYLIB_DYNLIST) src/sharedrl_test.c src/sharedrl_testmod.c
 check: src/crtparams_test.c src/crtparams.h src/portset_test.c src/portset.h src/status_test.c src/status.h src/sysstatus_test.c src/sysstatus.h src/enteranim_test.c src/enteranim.h src/rewindanim_test.c src/rewindanim.h src/hideanim_test.c src/hideanim.h
 
 # Tests, then build and open NSO on DISPLAY=:1 (a copy already open there is closed first).
@@ -206,7 +225,7 @@ test: check nso nso-norumble.so
 	DISPLAY=:1 setsid nohup ./nso >/dev/null 2>&1 </dev/null &
 
 clean:
-	rm -f nso nso.exe nso-norumble.so scrape_test romid_test update_test savestate_test repos_test portget_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test coverreveal_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test portset_test version_test version_scan_test sysstatus_test
+	rm -f nso nso.exe nso-norumble.so scrape_test romid_test update_test savestate_test repos_test portget_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test coverreveal_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test portset_test version_test version_scan_test sysstatus_test sharedrl_test sharedrl_testmod.so
 	rm -rf build-release dist/nso
 
 .PHONY: embed soh-nso windows test clean release

@@ -28,6 +28,7 @@ screenshot*.png
 /nso.exe
 /nso-menu-launcher
 /nso-norumble.so
+/sharedrl_testmod.so
 /*_test
 
 # Windows build output

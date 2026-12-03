@@ -1681,6 +1681,7 @@ static struct {
     bool slots;
 } live;
 static bool liveParking = false;   /* fade/close will park after the screen is fully black */
+static bool liveClosing = false;   /* Close Game: Live_Close after the exit fade parks it */
 static int liveConfirm = 0;        /* 0 off, 1 open */
 static int liveConfirmSel = 0;     /* 0 Yes, 1 No */
 static int liveConfirmGame = -1;   /* grid index to launch after Yes */
@@ -1732,6 +1733,7 @@ static void Live_Clear(void)
     live.window = 0;
     live.slots = false;
     liveParking = false;
+    liveClosing = false;
 }
 
 /* Capture identity while the overlay/module is still up; finish after the card anim. */
@@ -1795,34 +1797,62 @@ static void Live_FinishPark(void)
 /* Close the parked (or still-running overlay) game for good. */
 static void Live_Close(void)
 {
+    /* NsoSpawnExited writes NsoProcNone() into the pid it reaped, so a later
+     * live.pid == gamePid test would miss and leave waitingForGame set: the
+     * exit fade handed back to the grid, then Live_Busy painted it black. */
+    NsoProc pid = NsoProcOk(live.pid) ? live.pid : gamePid;
     liveConfirm = 0;
     liveConfirmT = 0.0f;
-    if (live.parked && live.external && live.menuDir[0]) {
+    if (live.external && live.menuDir[0])
         Embed_WriteMenuAction(live.menuDir, "quit", 0);
-        if (NsoProcOk(live.pid)) {
-            for (int i = 0; i < 40; i++) {
-                if (NsoSpawnExited(&live.pid, NULL)) break;
+    if (NsoProcOk(pid)) {
+        for (int i = 0; i < 40; i++) {
+            if (NsoSpawnExited(&pid, NULL)) break;
+            struct timespec ts = { 0, 50 * 1000 * 1000 };
+            nanosleep(&ts, NULL);
+        }
+        if (NsoProcOk(pid)) {
+            NsoSpawnKill(pid);
+            for (int i = 0; i < 20; i++) {
+                if (NsoSpawnExited(&pid, NULL)) break;
                 struct timespec ts = { 0, 50 * 1000 * 1000 };
                 nanosleep(&ts, NULL);
             }
-            if (NsoProcOk(live.pid)) {
-                NsoSpawnKill(live.pid);
-                for (int i = 0; i < 20; i++) {
-                    if (NsoSpawnExited(&live.pid, NULL)) break;
-                    struct timespec ts = { 0, 50 * 1000 * 1000 };
-                    nanosleep(&ts, NULL);
-                }
-                if (NsoProcOk(live.pid)) {
+        }
+        if (NsoProcOk(pid)) {
 #if !defined(_WIN32)
-                    kill(live.pid, SIGKILL);
-#endif
-                    NsoSpawnExited(&live.pid, NULL);
+            /* The launcher may have gone while a game child lived on. */
+            char path[64];
+            snprintf(path, sizeof(path), "/proc/%ld/task/%ld/children", (long)pid, (long)pid);
+            FILE *f = fopen(path, "r");
+            if (f) {
+                long child;
+                while (fscanf(f, "%ld", &child) == 1) {
+                    if (child > 1) {
+                        kill(-(pid_t)child, SIGKILL);
+                        kill((pid_t)child, SIGKILL);
+                    }
                 }
+                fclose(f);
+            }
+            kill(pid, SIGKILL);
+            for (int i = 0; i < 20; i++) {
+                if (NsoSpawnExited(&pid, NULL)) break;
+                struct timespec ts = { 0, 10 * 1000 * 1000 };
+                nanosleep(&ts, NULL);
+            }
+#endif
+            if (NsoProcOk(pid)) {
+#if !defined(_WIN32)
+                kill(pid, SIGKILL);
+#endif
+                NsoSpawnExited(&pid, NULL);
             }
         }
-        if (live.pid == gamePid) { gamePid = NsoProcNone(); waitingForGame = false; }
     }
     Embed_Unload();
+    gamePid = NsoProcNone();
+    waitingForGame = false;
     Live_Clear();
 }
 
@@ -8072,7 +8102,7 @@ static bool StartEmbeddedGame(const GameEntry *game) {
         Embed_FrameSize(&fw, &fh);
         Rewind_BeginLocal(sysSettings[currentSystem].pixel, sysSettings[currentSystem].scanlines,
                           sysSettings[currentSystem].crtgeom && CrtGeom_Ready(), sysSettings[currentSystem].showControls,
-                          Embed_DestForScreen(ActiveEmbedScreen(), sw, sh, fw, fh), fw, fh);
+                          Embed_Dest(ActiveEmbedScreen(), sw, sh, fw, fh), fw, fh);
         Rewind_SetLocalFps(Embed_Fps());   /* one thumbnail per second of the game (SM64: 30 frames) */
         rewindN64 = SysIsN64(currentSystem);
         Rewind_SetN64(rewindN64);
@@ -8213,6 +8243,7 @@ static void GameExit_Step(float dt)
             if (live.window) Embed_UnmapWindow(live.window);
             if (liveParking) Live_FinishPark();
             else Embed_Stop();
+            if (liveClosing) Live_Close();
             currentState = MOSAIC;
         }
         if (GameExit_GameGone() && CoverLoader_VisibleReady())
@@ -10034,7 +10065,8 @@ int main(int argc, char **argv) {
             const int externalResult = Embed_ExternalResult();
             if (externalResult != EMBED_EXTERNAL_NONE) {
                 if (externalResult == EMBED_EXTERNAL_QUIT) {
-                    /* To Game Selection: fade to black first; park only when covered. */
+                    /* To Game Selection (or Close Game): fade to black first; park only when covered. */
+                    liveClosing = Embed_IsClosing();
                     Live_BeginPark();
                     GameExit_Begin();
                 } else {
@@ -10052,13 +10084,15 @@ int main(int argc, char **argv) {
                 }
                 overlayConsumedConfirm = true;
             } else {
-                /* In-process module: fade to black, then park behind the grid. */
+                /* In-process module: fade to black, then park (or close) behind the grid. */
+                liveClosing = Embed_IsClosing();
                 Live_BeginPark();
                 GameExit_Begin();
                 overlayConsumedConfirm = true;   /* the Quit press must not relaunch */
             }
         } else if (currentState == EMBED && Embed_IsLeaving() && !GameExitActive()) {
-            /* Start the black fade on the Quit press, over the still-open menu. */
+            /* Start the black fade on the Quit/Close press, over the still-open menu. */
+            liveClosing = Embed_IsClosing();
             Live_BeginPark();
             GameExit_Begin();
             overlayConsumedConfirm = true;
@@ -10190,9 +10224,7 @@ int main(int argc, char **argv) {
                     }
 
                     /* KEY_O only: shrink selection, then expand full menu (no Select). */
-                    if (!sidebarOpen && !sidebarExpandPending && !sidebarClosing
-                        && sbWidthPhase == SB_WIDTH_IDLE && !gridLifted
-                        && canNavigate && (IsKeyPressed(KEY_O) || padCLeft)) {
+                    if (canNavigate && mosaicIdle && (IsKeyPressed(KEY_O) || padCLeft)) {
                         RequestSidebarExpand();
                         break;
                     }
@@ -10365,7 +10397,7 @@ int main(int argc, char **argv) {
             DrawEnterTransition();
         } else if (currentState == EMBED) {
             const char *const text[EMBED_TXT_COUNT] = { T(S_EMB_CONTINUE), T(S_EMB_LOAD), T(S_EMB_SAVE),
-                T(S_EMB_RESTART), T(S_EMB_CRT), T(Embed_PortsetTitle()), T(S_EMB_QUIT), T(S_EMB_SLOT), T(S_EMB_NODATA), T(S_EMB_DATE),
+                T(S_EMB_RESTART), T(S_EMB_CRT), T(Embed_PortsetTitle()), T(S_EMB_QUIT), T(S_EMB_CLOSE), T(S_EMB_SLOT), T(S_EMB_NODATA), T(S_EMB_DATE),
                 T(S_EMB_LOADING),
                 T(S_CRT_GAMMA), T(S_CRT_MGAMMA), T(S_CRT_OVERSCAN), T(S_CRT_SAT), T(S_CRT_CURV), T(S_CRT_DIST),
                 T(S_CRT_ANGLE), T(S_CRT_ASPECT), T(S_CRT_CORNER), T(S_CRT_CSMOOTH), T(S_CRT_HALATION),

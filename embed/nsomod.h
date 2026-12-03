@@ -19,7 +19,10 @@
 extern "C" {
 #endif
 
-#define NSOMOD_API_VERSION 2
+#define NSOMOD_API_VERSION 3
+/* NSO still loads version 2 modules (built before NsomodFrame had a display
+ * aspect): their frame() returns NsomodFrameV2 and NSO reads it that way. */
+#define NSOMOD_API_VERSION_MIN 2
 
 typedef struct NsomodInput {        /* SNES pad; NES games ignore x, y, l, r */
     bool up, down, left, right;
@@ -38,11 +41,23 @@ typedef struct NsomodConfig {
 typedef struct NsomodFrame {
     const uint8_t *rgb24;           /* width*height*3, RGB24, rows packed */
     int width, height;
+    /* Display aspect of the picture, e.g. 4:3 or 16:9 (any pair with the same
+     * ratio, so 1920:1080 works). 0:0 = width:height. Internal resolution
+     * changes width/height, never the aspect. NSO places and scales the
+     * picture; the module never draws bars (docs/PORT_CONTRACT.md). */
+    int aspect_x, aspect_y;
 } NsomodFrame;
+
+/* What frame() returned up to version 2 (no aspect). */
+typedef struct NsomodFrameV2 {
+    const uint8_t *rgb24;
+    int width, height;
+} NsomodFrameV2;
 
 typedef struct NsomodApi {
     int version;
-    int fb_w, fb_h;                 /* frame size (fixed per module) */
+    int fb_w, fb_h;                 /* native frame size (fixed per module): the unenhanced picture
+                                       NSO scales by whole numbers (N64: 320x240) */
     double fps;                     /* console frame rate */
     int channels;                   /* audio_pull: 1 = mono, 2 = interleaved stereo */
     bool (*init)(const NsomodConfig *cfg);
@@ -68,6 +83,9 @@ const NsomodApi *nsomod_get_api(void);
  * the pad (src/n64pad.h) when the system's Rumble setting is on. */
 #define NSOMOD_RUMBLE_ENTRY "nsomod_rumble"
 typedef float (*nsomod_rumble_fn)(void);
+/* ABI 3 optional export: the same for each of 4 pads (0 = player 1), for local multiplayer. */
+#define NSOMOD_RUMBLE_PAD_ENTRY "nsomod_rumble_pad"
+typedef float (*nsomod_rumble_pad_fn)(int pad);
 
 /* Optional export: the game's state in memory, for NSO's rewind (src/rewind.h local mode). save()
  * writes `size` bytes; load() restores them before the next frame(). */
@@ -112,6 +130,73 @@ typedef bool (*nsomod_will_logic_fn)(void);
 /* Optional: during rewind / fast forward, skip interpolation recording. */
 #define NSOMOD_SKIP_INTERP_ENTRY "nsomod_skip_interp"
 typedef void (*nsomod_skip_interp_fn)(bool on);
+
+/* Optional (v3): the port's real game frame rate, logic frames per second over a rolling second of
+ * real time (not the host's GetFPS); 0 before the game runs. The host draws it on the picture when
+ * its port-settings option is on (src/portset.h gNsoShowFps, docs/PORT_CONTRACT.md). Missing: the
+ * toggle is hidden (or does nothing). */
+#define NSOMOD_GAME_FPS_ENTRY "nsomod_game_fps"
+typedef float (*nsomod_game_fps_fn)(void);
+
+/* Optional: NSO reports the host window size when a port starts and when that
+ * window is actually resized (IsWindowResized(), never every frame). The module
+ * caps its render size at w x h, keeping its aspect, and may enlarge its drawable
+ * up to that limit; a port with this export is placed by Embed_DestRectWindow. */
+#define NSOMOD_HOST_SIZE_ENTRY "nsomod_host_size"
+typedef void (*nsomod_host_size_fn)(int w, int h);
+
+/* ---- API v3 optional exports for raylib ports (docs/PORT_CONTRACT.md) -------------------------
+ * Each is looked up with dlsym; a module without it (any v2 module, or a v3 one that hands RGB24)
+ * keeps working as before.
+ *
+ * Shared raylib: the module does not link raylib. It includes NSO's raylib.h / rlgl.h and calls
+ * raylib and rlgl, which resolve to NSO's own copy (the dev build's libraylib.so; the release binary
+ * exports raylib's API, see the Makefile), in NSO's GL context. That context is current during
+ * init() and frame(), both outside NSO's BeginDrawing/EndDrawing. The module never calls
+ * InitWindow/CloseWindow or raw GL, flushes its batch (EndTextureMode / rlDrawRenderBatchActive)
+ * and leaves the framebuffer, viewport and matrices as it found them. */
+
+/* Optional: the RAYLIB_VERSION string the module was built against. If it is not NSO's, NSO does
+ * not start the module (another raylib.h is another ABI). Missing: not checked. */
+#define NSOMOD_RAYLIB_VERSION_ENTRY "nsomod_raylib_version"
+typedef const char *(*nsomod_raylib_version_fn)(void);
+
+/* Optional: zero-copy picture. The picture as an OpenGL texture in the host's context: the module
+ * renders in the host's GL context (current during init() and frame()), into a texture of its own
+ * (e.g. a raylib RenderTexture2D), and restores the host's framebuffer, viewport, program and vertex
+ * array before returning. NSO copies it once on the GPU into its own RenderTexture. The host
+ * draws that texture; frame()'s rgb24 is then not used. No hidden window, no context switch,
+ * no glReadPixels, no CPU frame copy.
+ * flip_y: true if the texture's rows are bottom-up (OpenGL's order, as in a raylib RenderTexture).
+ * NSO draws it onto a top-left canvas with a negative source height. false: rows are top-down
+ * (a regular Texture2D); NSO draws it with a positive source height. The copy lands in NSO's
+ * RenderTexture, which is itself bottom-up and is presented with a negative source height.
+ * Placement still comes from frame(): NsomodFrame aspect_x:aspect_y and NsomodApi fb_w/fb_h
+ * (native size); the texture's width/height are detail only. */
+typedef struct NsomodTexture {
+    unsigned int id;
+    int width, height;
+    bool flip_y;
+} NsomodTexture;
+#define NSOMOD_FRAME_TEXTURE_ENTRY "nsomod_frame_texture"
+typedef bool (*nsomod_frame_texture_fn)(NsomodTexture *out);
+
+/* The display's refresh rate (the game rate's cap); width/height as nsomod_host_size's. */
+#define NSOMOD_SET_TARGET_ENTRY "nsomod_set_target"
+typedef void (*nsomod_set_target_fn)(int width, int height, int refresh_hz);
+
+/* Players 1-4, once per tick before that tick's frame() calls; pads[0] is also frame()'s argument. */
+#define NSOMOD_INPUT_PADS_ENTRY "nsomod_input_pads"
+typedef void (*nsomod_input_pads_fn)(const NsomodInput *pads, int count);
+
+/* Optional: the real time, in seconds, the next frame() covers; called before every frame(). The
+ * game's logic advances by it: no fixed step, no interpolation, every frame() is one real update and
+ * its picture. It is the time NSO measured that tick (at most 0.1 s), spread over the frames it runs
+ * then. Fast forward runs more frames with the same step; a rewound frame is replayed with the step
+ * it had; the frame shown after a suspend point load gets 1 / NsomodApi.fps. */
+#define NSOMOD_FRAME_DT_ENTRY "nsomod_frame_dt"
+typedef void (*nsomod_frame_dt_fn)(double seconds);
+
 
 #ifdef __cplusplus
 }

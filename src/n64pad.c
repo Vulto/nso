@@ -30,6 +30,12 @@ static struct {
     int switchCount;
 } pad = { .enabled = true, .fd = -1, .effect = -1 };
 
+/* Players 2-4's motors (nsomod_rumble_pad): the other FF_RUMBLE pads, in evdev order. Player 1
+ * stays the pad above, so a one-player game rumbles exactly as before. */
+typedef struct { int fd, effect; unsigned magnitude; double lastPlay; bool playing; char path[300]; } Motor;
+static Motor extra[N64PAD_MAX_RUMBLE - 1] = { { .fd = -1, .effect = -1 }, { .fd = -1, .effect = -1 }, { .fd = -1, .effect = -1 } };
+static char padPath[300];   /* pad.fd's node */
+
 static double Now(void)
 {
     struct timespec t;
@@ -71,6 +77,13 @@ static bool Play(int value)
     if (write(pad.fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) return true;
     CloseDevice();   /* unplugged: the next scan finds it again */
     return false;
+}
+
+static int EventOrder(const struct dirent **a, const struct dirent **b)   /* event2 before event10 */
+{
+    long x = strncmp((*a)->d_name, "event", 5) ? -1 : strtol((*a)->d_name + 5, NULL, 10);
+    long y = strncmp((*b)->d_name, "event", 5) ? -1 : strtol((*b)->d_name + 5, NULL, 10);
+    return (x > y) - (x < y);
 }
 
 void N64Pad_Poll(void)
@@ -117,7 +130,75 @@ void N64Pad_Poll(void)
     }
     closedir(d);
     pad.switchCount = switchCount;
-    if (pad.fd < 0 && best[0]) pad.fd = open(best, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (pad.fd < 0 && best[0]) {
+        pad.fd = open(best, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (pad.fd >= 0) snprintf(padPath, sizeof(padPath), "%s", best);
+    }
+    /* Players 2-4: every other rumble pad, in evdev order (sorted names). */
+    struct dirent **list = NULL;
+    int nl = scandir("/sys/class/input", &list, NULL, EventOrder);
+    int m = 0;
+    for (int k = 0; k < nl; k++) {
+        const char *dn = list[k]->d_name;
+        char path[300], ff[256] = { 0 }, key[1024] = { 0 };
+        snprintf(path, sizeof(path), "/dev/input/%s", dn);
+        bool want = strncmp(dn, "event", 5) == 0 && strcmp(path, padPath) != 0
+            && ReadSys(dn, "capabilities/key", key, sizeof(key))
+            && (N64Pad_CapBit(key, BTN_A) || N64Pad_CapBit(key, BTN_TRIGGER))
+            && ReadSys(dn, "capabilities/ff", ff, sizeof(ff)) && N64Pad_CapBit(ff, FF_RUMBLE);
+        if (want && m < N64PAD_MAX_RUMBLE - 1) {
+            Motor *x = &extra[m++];
+            if (x->fd < 0 || strcmp(x->path, path) != 0) {
+                if (x->fd >= 0) close(x->fd);
+                *x = (Motor){ .fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC), .effect = -1 };
+                snprintf(x->path, sizeof(x->path), "%s", path);
+            }
+        }
+        free(list[k]);
+    }
+    free(list);
+    for (; m < N64PAD_MAX_RUMBLE - 1; m++)
+        if (extra[m].fd >= 0) { close(extra[m].fd); extra[m] = (Motor){ .fd = -1, .effect = -1 }; }
+}
+
+static void MotorSet(Motor *x, float level)
+{
+    if (x->fd < 0) return;
+    struct input_event ev = { .type = EV_FF };
+    if (!pad.enabled || !(level > 0.0f)) {
+        if (x->playing) {
+            ev.code = (unsigned short)x->effect;
+            ev.value = 0;
+            (void)!write(x->fd, &ev, sizeof(ev));
+            x->playing = false;
+        }
+        return;
+    }
+    unsigned mag = (unsigned)(fminf(level, 1.0f) * 0xffff);
+    if (x->effect < 0 || mag != x->magnitude) {
+        struct ff_effect fx = { .type = FF_RUMBLE, .id = (short)x->effect };
+        fx.u.rumble.strong_magnitude = (unsigned short)mag;
+        fx.u.rumble.weak_magnitude = (unsigned short)mag;
+        fx.replay.length = N64PAD_HOLD_MS;
+        if (ioctl(x->fd, EVIOCSFF, &fx) < 0) { close(x->fd); *x = (Motor){ .fd = -1, .effect = -1 }; return; }
+        x->effect = fx.id;
+        x->magnitude = mag;
+        x->playing = false;
+    }
+    double now = Now();
+    if (!x->playing || now - x->lastPlay > N64PAD_HOLD_MS / 2000.0) {
+        ev.code = (unsigned short)x->effect;
+        ev.value = 1;
+        if (write(x->fd, &ev, sizeof(ev)) != (ssize_t)sizeof(ev)) { close(x->fd); *x = (Motor){ .fd = -1, .effect = -1 }; return; }
+        x->lastPlay = now;
+        x->playing = true;
+    }
+}
+
+void N64Pad_RumblePad(int player, float level)
+{
+    if (player == 0) N64Pad_Rumble(level);
+    else if (player > 0 && player < N64PAD_MAX_RUMBLE) MotorSet(&extra[player - 1], level);
 }
 
 int N64Pad_SdlConfig(char *out, size_t cap)
@@ -182,4 +263,5 @@ int N64Pad_SdlConfig(char *out, size_t cap) { return N64Pad_SdlKnownConfig(out, 
 bool N64Pad_IsSwitchName(const char *name) { (void)name; return false; }
 void N64Pad_SetEnabled(bool on) { (void)on; }
 void N64Pad_Rumble(float level) { (void)level; }
+void N64Pad_RumblePad(int player, float level) { (void)player; (void)level; }
 #endif

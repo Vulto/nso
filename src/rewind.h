@@ -65,6 +65,10 @@ unsigned Rewind_LocalHistory(void);
  * with rgb24 NULL: only counted (a game that goes back several frames at once shows the last one with
  * Rewind_LocalShow). */
 void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound);
+/* A game frame without its picture (a GPU-drawn port reads one back only when Rewind_LocalPixelsDue). */
+void Rewind_LocalPublishCount(void);
+/* The next published frame becomes a thumbnail: give it a picture. */
+bool Rewind_LocalPixelsDue(void);
 /* The picture of the frame on display, without counting a frame. */
 void Rewind_LocalShow(const unsigned char *rgb24, int w, int h);
 /* The game's frame rate: one thumbnail per second of the game, as Mednafen's (60 frames at 60 fps). */
@@ -586,10 +590,22 @@ void Rewind_LocalShow(const unsigned char *rgb24, int w, int h)
 }
 
 /* As Mednafen's NsoRw_Frame: counters, then the frame (RGBA) and every stride-th one as a thumbnail. */
+static void Rewind_LocalPublishEx(const unsigned char *rgb24, int w, int h, bool rewound, bool countOnly);
 void Rewind_LocalPublish(const unsigned char *rgb24, int w, int h, bool rewound)
 {
+    Rewind_LocalPublishEx(rgb24, w, h, rewound, false);
+}
+void Rewind_LocalPublishCount(void) { Rewind_LocalPublishEx(NULL, 0, 0, false, true); }
+bool Rewind_LocalPixelsDue(void)
+{
+    if (!rw.session || !rw.local || !rw.shm) return false;
+    uint32_t st = rw.shm->stride ? rw.shm->stride : 60;
+    return (rw.shm->frame + 1) % st == 0;
+}
+static void Rewind_LocalPublishEx(const unsigned char *rgb24, int w, int h, bool rewound, bool countOnly)
+{
     if (!rw.session || !rw.local || !rw.shm) return;
-    if (!rgb24 && !rewound) return;
+    if (!rgb24 && !rewound && !countOnly) return;
     if (rgb24 && (w <= 0 || h <= 0 || w > rw.fw || h > rw.fh)) return;
     volatile RewindShm *s = rw.shm;
     uint8_t *live = (uint8_t *)rw.map + RW_HEAD;
@@ -809,6 +825,8 @@ bool Rewind_HidesGame(void) { return false; }
 void Rewind_LocalCtl(bool *p, bool *r, bool *f) { *p = *r = *f = false; }
 unsigned Rewind_LocalHistory(void) { return 0; }
 void Rewind_LocalPublish(const unsigned char *a, int w, int h, bool r) { (void)a; (void)w; (void)h; (void)r; }
+void Rewind_LocalPublishCount(void) {}
+bool Rewind_LocalPixelsDue(void) { return false; }
 void Rewind_LocalShow(const unsigned char *a, int w, int h) { (void)a; (void)w; (void)h; }
 void Rewind_SetLocalFps(double fps) { (void)fps; }
 void Rewind_LocalClear(void) {}

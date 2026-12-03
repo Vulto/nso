@@ -4,12 +4,23 @@ All notable changes to NSO. Newest first. Versions follow the Git tags.
 
 ## [Unreleased]
 
+- **Suspend Menu: Close Game.** A Close Game item sits under To Game
+  Selection in the in-game Suspend Menu (emulated systems and PC
+  ports). It quits the running game back to NSO, using the same close
+  path as closing a parked game, so SRAM and battery saves still flush.
+  To Game Selection still leaves the game suspended in the background.
+  Close Game now clears the host's game watch after the child is reaped
+  (a missed pid match used to leave a black screen with the grid never
+  shown) and still tears down in-process ports through Embed_Unload.
+
+- **PC Ports: the game picture can fill the NSO window.** Super Mario 64, Star Fox 64 and Mario Kart 64 still default to the port's native N64 picture (4:3, centered). The hidden port window is no longer fixed at 640x480: it follows the NSO window (the size is read when a port starts or the window is resized). Widescreen and other larger enhancements can expand up to that limit with no extra black bars, and internal resolution is capped at the window. Rebuild Star Fox 64 and Mario Kart 64 from the PC Ports tab (libultraship tags nso-20261201c and nso-20261201d). Super Mario 64 only needs its module rebuilt.
 - **PC Ports build sources from nso-dev forks.** Getting Super Mario 64,
   Star Fox 64 and Mario Kart 64 ready now downloads the pinned source
   from the nso-dev forks (sm64ex tag nso-20261201, Starship tag
-  nso-20261201, SpaghettiKart tag nso-20261201b, and libultraship at the
-  matching pin; Torch stays at HarbourMasters). The NSO hooks those
-  tags already include are no longer applied from in-tree patches.
+  nso-20261201 with libultraship tag nso-20261201c, SpaghettiKart tag
+  nso-20261201b with libultraship tag nso-20261201d; Torch stays at
+  HarbourMasters). The NSO hooks those tags already include are no
+  longer applied from in-tree patches.
 
 - **Mario Kart 64: SpaghettiKart as an in-process port.** Like Star Fox
   64: put your Mario Kart 64 (USA) ROM in `roms/N64/`, then A on

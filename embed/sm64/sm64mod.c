@@ -242,7 +242,7 @@ static void push_audio(const s16 *in, u32 n) {
 }
 
 static NsomodFrame sm64_frame(const NsomodInput *p1) {
-    NsomodFrame f = { M.rgb, FB_W, FB_H };
+    NsomodFrame f = { M.rgb, FB_W, FB_H, 0, 0 };
     if (!M.live) return f;
     M.in = p1 ? *p1 : (NsomodInput){ 0 };
     gl_push();
@@ -634,5 +634,13 @@ static const NsomodApi API = {
     NSOMOD_API_VERSION, FB_W, FB_H, GAME_FPS, 2,
     sm64_init, sm64_frame, sm64_audio_pull, sm64_state_save, sm64_state_load, sm64_shutdown, false,
 };
+
+/* Present so NSO scales this port to the window (native 4:3 fills the height).
+ * The pbuffer stays the port's declared native size. */
+__attribute__((visibility("default"))) void nsomod_host_size(int w, int h)
+{
+    (void)w;
+    (void)h;
+}
 
 const NsomodApi *nsomod_get_api(void) { return &API; }

@@ -143,6 +143,10 @@ int N64Pad_SdlConfig(char *out, size_t cap);
 void N64Pad_SetEnabled(bool on);
 /* level 0..1: the motor this frame (0 stops it), held N64PAD_HOLD_MS. */
 void N64Pad_Rumble(float level);
+/* Players 1-4 (embed ABI 3, nsomod_rumble_pad): player 0 is N64Pad_Rumble's pad, players
+ * 1-3 the other rumble pads in evdev order. */
+#define N64PAD_MAX_RUMBLE 4
+void N64Pad_RumblePad(int player, float level);
 
 /* n64pad.c includes <linux/input.h>, whose KEY_* macros clash with raylib's. */
 #ifndef N64PAD_NO_RAYLIB

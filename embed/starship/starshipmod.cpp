@@ -70,8 +70,10 @@ constexpr int kInRate = 32000, kHostRate = 48000;
 constexpr size_t kAudioCap = 32768;
 
 struct Mod {
-    std::array<uint8_t, kW * kH * 3> rgb{};
-    std::deque<std::array<uint8_t, kW * kH * 3>> pics;   /* interpolated presents of one logic frame */
+    std::vector<uint8_t> rgb;            /* current picture; size follows the captured frame */
+    std::deque<std::vector<uint8_t>> pics;   /* interpolated presents of one logic frame */
+    int capW = kW, capH = kH;            /* last captured size; starts at the port's native frame */
+    int hostW = 0, hostH = 0;            /* NSO window, cached at start / resize */
 
     std::deque<std::array<int16_t, 2>> audio;
     std::mutex audioMutex;
@@ -113,6 +115,7 @@ bool ModInit(const NsomodConfig* cfg) {
             M.audioPos = 0.0;
         }
         gMotorOn.store(false, std::memory_order_relaxed);
+        if (M.win && M.hostW > 0 && M.hostH > 0) SDL_SetWindowSize(M.win, M.hostW, M.hostH);
         return HostRestore();
     }
     M.hostDpy = glXGetCurrentDisplay();
@@ -138,6 +141,7 @@ bool ModInit(const NsomodConfig* cfg) {
     M.win = SDL_GL_GetCurrentWindow();
     M.ctx = SDL_GL_GetCurrentContext();
     if (!M.win || !M.ctx) { HostRestore(); return false; }
+    if (M.hostW > 0 && M.hostH > 0) SDL_SetWindowSize(M.win, M.hostW, M.hostH);
     Main_SetVIMode();
     Lib_FillScreen(1);
     Main_Initialize();
@@ -179,7 +183,7 @@ NsomodFrame ModFrame(const NsomodInput* in) {
             M.pics.pop_front();
         }
     }
-    return { M.rgb.data(), kW, kH };
+    return { M.rgb.empty() ? nullptr : M.rgb.data(), M.capW, M.capH };
 }
 
 size_t ModAudioPull(int16_t* out, size_t max) {
@@ -754,8 +758,15 @@ static void CvarApply(const char* name)
     auto wnd = Ship::Context::GetInstance()->GetWindow();
     if (strcmp(name, "gMSAAValue") == 0)
         wnd->SetMsaaLevel(CVarGetInteger("gMSAAValue", 1));
-    if (strcmp(name, "gInternalResolution") == 0)
-        wnd->SetResolutionMultiplier(CVarGetFloat("gInternalResolution", 1.0f));
+    if (strcmp(name, "gInternalResolution") == 0) {
+        float mul = CVarGetFloat("gInternalResolution", 1.0f);
+        /* Once the hidden window is the NSO window, a multiplier above 1 exceeds that cap. */
+        if (M.hostW > 0 && M.hostH > 0 && mul > 1.0f) {
+            mul = 1.0f;
+            CVarSetFloat("gInternalResolution", mul);
+        }
+        wnd->SetResolutionMultiplier(mul);
+    }
 }
 static const NsomodCvar kCvar = {
     NSOMOD_CVAR_VERSION, CvarGetI, CvarSetI, CvarGetF, CvarSetF, CvarSaveFn, CvarApply,
@@ -780,13 +791,14 @@ extern "C" __attribute__((visibility("default"))) void nsomod_skip_interp(bool o
 
 
 /* libultraship hooks (weak references in the checked-out tree) */
-static void CaptureRgb(std::array<uint8_t, kW * kH * 3>& dst, const uint8_t* rgba, int width, int height)
+static void CaptureRgb(std::vector<uint8_t>& dst, const uint8_t* rgba, int sw, int sh, int dw, int dh)
 {
-    for (int y = 0; y < kH; ++y) {
-        const int sy = height - 1 - (y * height / kH);   /* GL rows go bottom-up */
-        for (int x = 0; x < kW; ++x) {
-            const size_t s = (size_t(sy) * width + size_t(x * width / kW)) * 4;
-            const size_t t = (size_t(y) * kW + x) * 3;
+    dst.resize(size_t(dw) * size_t(dh) * 3);
+    for (int y = 0; y < dh; ++y) {
+        const int sy = sh - 1 - (y * sh / dh);   /* GL rows go bottom-up */
+        for (int x = 0; x < dw; ++x) {
+            const size_t s = (size_t(sy) * sw + size_t(x * sw / dw)) * 4;
+            const size_t t = (size_t(y) * dw + x) * 3;
             dst[t] = rgba[s];
             dst[t + 1] = rgba[s + 1];
             dst[t + 2] = rgba[s + 2];
@@ -796,10 +808,31 @@ static void CaptureRgb(std::array<uint8_t, kW * kH * 3>& dst, const uint8_t* rgb
 
 extern "C" void NsoLusCaptureFrame(const uint8_t* rgba, int width, int height) {
     if (!rgba || width <= 0 || height <= 0) return;
-    std::array<uint8_t, kW * kH * 3> pic{};
-    CaptureRgb(pic, rgba, width, height);
+    int dw = width, dh = height;
+    if (M.hostW > 0 && dw > M.hostW) dw = M.hostW;
+    if (M.hostH > 0 && dh > M.hostH) dh = M.hostH;
+    std::vector<uint8_t> pic;
+    CaptureRgb(pic, rgba, width, height, dw, dh);
+    M.capW = dw;
+    M.capH = dh;
     M.rgb = pic;
-    M.pics.push_back(pic);
+    M.pics.push_back(std::move(pic));
+}
+
+extern "C" __attribute__((visibility("default"))) void nsomod_host_size(int w, int h)
+{
+    if (w < 1 || h < 1) return;
+    M.hostW = w;
+    M.hostH = h;
+    if (M.win) SDL_SetWindowSize(M.win, w, h);
+    if (M.hostW > 0 && M.hostH > 0 && Ship::Context::GetInstance() && Ship::Context::GetInstance()->GetWindow()) {
+        float mul = CVarGetFloat("gInternalResolution", 1.0f);
+        if (mul > 1.0f) {
+            mul = 1.0f;
+            CVarSetFloat("gInternalResolution", mul);
+        }
+        Ship::Context::GetInstance()->GetWindow()->SetResolutionMultiplier(mul);
+    }
 }
 
 extern "C" int NsoLusAudioBuffered(void) {
