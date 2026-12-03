@@ -44,10 +44,10 @@ nso_build() {
     ln -s "$rom" "$tmp/src/baserom.us.z64"
     nice -n 10 make -C "$tmp/nso/embed/spaghettikart" SS="$tmp/src" JOBS="$jobs" \
         CMAKE_EXTRA="-DFETCHCONTENT_SOURCE_DIR_DR_LIBS=$tmp/dr_libs" configure
-    nice -n 10 ninja -C "$tmp/src/build-nso" -j"$jobs" ExtractAssets
+    nice -n 10 ninja -C "$tmp/src/build-nso-rlgl" -j"$jobs" ExtractAssets
     rm -f "$tmp/src/baserom.us.z64"
     nice -n 10 make -C "$tmp/nso/embed/spaghettikart" SS="$tmp/src" JOBS="$jobs"
     /bin/cp -f "$tmp/src/mk64.o2r" "$tmp/src/spaghetti.o2r" "$tmp/out/"
-    /bin/cp -f "$tmp/nso/embed/spaghettikart/build/libmk64game.so" \
-        "$tmp/nso/embed/spaghettikart/build/libspaghettikartmod.so" "$tmp/out/"
+    /bin/cp -f "$tmp/nso/embed/spaghettikart/build-rlgl/libmk64game.so" \
+        "$tmp/nso/embed/spaghettikart/build-rlgl/libspaghettikartmod.so" "$tmp/out/"
 }

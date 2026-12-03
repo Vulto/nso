@@ -19,10 +19,12 @@ RAYLIB_INC ?= /usr/local/include
 SS  ?= ../../repos/n64/spaghettikart-src
 NSO := $(abspath ../..)
 SSA := $(abspath $(SS))
-RLGL ?=
-# RLGL=1 builds beside the default one (own object and output folders), so both stay incremental
-B   := build$(if $(RLGL),-rlgl)
-BN  := $(SSA)/build-nso$(if $(RLGL),-rlgl)
+# The default renderer is libultraship's rlgl backend (NSO_RLGL). GL=1 (the old NSO_CORE_GL path: OpenGL
+# backend, SDL audio thread) builds beside it in its own folders (build, build-nso), so both stay incremental.
+# (RLGL=1 is accepted and is the default.)
+GL ?=
+B   := build$(if $(GL),,-rlgl)
+BN  := $(SSA)/build-nso$(if $(GL),,-rlgl)
 OD  := $(BN)/CMakeFiles/Spaghettify.dir
 CXX ?= c++
 CMAKE_ARGS := -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=OFF \
@@ -34,10 +36,10 @@ NSO_DEPS ?= $(SSA)/build-cmake/_deps
 CMAKE_ARGS += $(foreach d,DR_LIBS:dr_libs IMGUI:imgui MONOCYPHER:monocypher PRISM:prism THREADPOOL:threadpool TINYXML2:tinyxml2 TOMLPLUSPLUS:tomlplusplus YAML-CPP:yaml-cpp,\
   $(if $(wildcard $(NSO_DEPS)/$(word 2,$(subst :, ,$(d)))-src),-DFETCHCONTENT_SOURCE_DIR_$(word 1,$(subst :, ,$(d)))=$(NSO_DEPS)/$(word 2,$(subst :, ,$(d)))-src))
 # NSO_CORE_GL: the renderer runs in raylib's OpenGL 3.3 core context (a vertex array object, ...): always.
-# RLGL=1 (also NSO_RLGL): libultraship's rlgl backend (gfx_rlgl) and NSO's audio_pull path (no SDL, no raw GL,
-# no audio thread) instead of its OpenGL/SDL ones. Not the default: built, not yet run-tested.
+# Default (also NSO_RLGL): libultraship's rlgl backend (gfx_rlgl) and NSO's audio_pull path (no SDL, no raw GL,
+# no audio thread). GL=1: its OpenGL/SDL ones instead.
 SK_DEFS := -DNSO_CORE_GL
-ifneq ($(RLGL),)
+ifeq ($(GL),)
 SK_DEFS += -DNSO_RLGL
 endif
 CMAKE_ARGS += -DCMAKE_CXX_FLAGS="$(SK_DEFS) -I$(RAYLIB_INC)" -DCMAKE_C_FLAGS="$(SK_DEFS)"
@@ -107,7 +109,8 @@ $(B)/libmk64game.so: $(GAME_O) heap.syms
 
 # Everything the game library uses from libultraship's static archives is kept in the engine
 # library (--undefined), which exports it.
-$(B)/libspaghettikartmod.so: $(B)/spaghettimod.o $(B)/nsoheap.o $(B)/nsorlver.o  $(ENGINE_O) $(B)/libmk64game.so
+# (the static archives are prerequisites too: a libultraship-only change relinks the module)
+$(B)/libspaghettikartmod.so: $(B)/spaghettimod.o $(B)/nsoheap.o $(B)/nsorlver.o  $(ENGINE_O) $(B)/libmk64game.so $(filter %.a,$(LIBS))
 	@nm -D --undefined-only $(B)/libmk64game.so | awk '$$1 == "U" && $$2 !~ /@/ {print "-Wl,--undefined=" $$2}' >$(B)/undef.rsp
 	@printf '%s\n' $(ENGINE_O) >$(B)/engine.rsp
 	$(CXX) -shared -o $@ $(B)/spaghettimod.o $(B)/nsoheap.o $(B)/nsorlver.o  @$(B)/engine.rsp @$(B)/undef.rsp \
