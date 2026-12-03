@@ -5,15 +5,15 @@
 # into memory), $jobs, and the helpers have/chk/fetch. nso_need adds missing tools to $need;
 # nso_build leaves $outs in $tmp/out.
 #
-# libultraship comes from nso-dev at branch nso-mk64-m2 (pinned by commit below; SpaghettiKart's own pin is in portget.h; the NSO hooks are already in that tree);
+# libultraship comes from nso-dev at tag nso-mk64-m2c (SpaghettiKart's own pin is in portget.h; the NSO hooks are already in that tree);
 # Torch stays at HarbourMasters at the commit SpaghettiKart pins. SpaghettiKart's CMake build
 # fetches its other libraries itself (git) at the commits it pins. mk64.o2r (the game's assets)
 # is made from the ROM and spaghetti.o2r from SpaghettiKart's own files, both by its ExtractAssets
 # (Torch).
 outs='mk64.o2r spaghetti.o2r libmk64game.so libspaghettikartmod.so'   # installed in this order: the module last
-# nso-mk64-m2 (47a638bf; pinned by commit: the branch has no tag yet. Move to tag nso-mk64-m2c + new sha once pushed)
-lus_url=https://github.com/nso-dev/libultraship/archive/47a638bf689a4a06ac0d31a6c15280e3988ac691.tar.gz
-lus_sha=b21afa3a092fd1a4bc9e58c3839e389fe6332604bada3774a97c043833c1d173
+# nso-dev libultraship tag nso-mk64-m2c (4a4aac50)
+lus_url=https://github.com/nso-dev/libultraship/archive/refs/tags/nso-mk64-m2c.tar.gz
+lus_sha=474f31ce3fb975336844a460b4003f85bba6b7942b7edd8d0fe2f6519ee500ed
 torch_url=https://github.com/HarbourMasters/Torch/archive/2d474ddb8da8b213fbdbb49d0273ce31fa955f35.tar.gz
 torch_sha=5d57aac6d7051485207a049eb385c9eeb71d013240720fbd17a35522e0ae4aa0
 # dr_libs at the commit SpaghettiKart's CMake pins, as one archive: CMake's own git clone of it also

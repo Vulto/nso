@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <deque>
 #include <mutex>
 #include <new>
@@ -143,6 +144,23 @@ bool gTexClear = false;   /* after a rewind: textures the game writes (kart spri
                            * than in libultraship's texture cache; only those are dropped (one whose source is
                            * unchanged stays as imported, so the picture matches the first time through) */
 
+/* The game's real frame rate on screen (nsomod_show_fps): frame() calls in the last second of real time. */
+extern "C" void nso_mk64_fps_overlay(unsigned tex, int w, int h, int flip_y, double fps);   /* nsofps.c */
+extern "C" int32_t CVarGetInteger(const char* name, int32_t defaultValue);   /* libultraship bridge */
+[[maybe_unused]] int gShowFps = -1;   /* nsomod_show_fps; -1 = not set by the host: the port's gNsoShowFps setting, else NSO_MK64_SHOW_FPS */
+std::deque<double> gFrameTimes;
+double GameFps() {
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    gFrameTimes.push_back(now);
+    while (!gFrameTimes.empty() && now - gFrameTimes.front() > 1.0) gFrameTimes.pop_front();
+    return double(gFrameTimes.size());
+}
+[[maybe_unused]] bool ShowFps() {
+    if (gShowFps >= 0) return gShowFps != 0;
+    static const bool env = std::getenv("NSO_MK64_SHOW_FPS") != nullptr;
+    return env || CVarGetInteger("gNsoShowFps", 0) != 0;
+}
+
 NsomodFrame ModFrame(const NsomodInput* in) {
     M.pads[0] = in ? *in : NsomodInput{};
     if (M.padCount == 0) for (int i = 1; i < 4; i++) M.pads[i] = NsomodInput{};
@@ -162,6 +180,14 @@ NsomodFrame ModFrame(const NsomodInput* in) {
         }
         push_frame();   /* one game frame, drawn once into the module's texture */
         gDidLogic = true;
+        GameFps();   /* the rolling 1 s count behind nsomod_game_fps */
+#if 0   /* overlay drawn into the module's texture: dropped, NSO draws the number (nsomod_game_fps) */
+        {
+            const double fps = GameFps();
+            uint32_t id = 0; int tw = 0, th = 0; bool fl = false;
+            if (ShowFps() && gfx_nso_frame_texture(&id, &tw, &th, &fl)) nso_mk64_fps_overlay(id, tw, th, fl ? 1 : 0, fps);
+        }
+#endif
     }
     /* The picture is nsomod_frame_texture's (black here for a host without it); its aspect is the
      * render size's: 4:3, or the window's own with gNsoWidescreen (PORT_CONTRACT.md 3). */
@@ -759,6 +785,16 @@ extern "C" __attribute__((visibility("default"))) bool nsomod_frame_texture(Nsom
     out->flip_y = flip;
     return true;
 }
+/* Optional (embed/nsomod.h): the game's real frame rate, logic frames per second over a rolling second of real time. */
+extern "C" __attribute__((visibility("default"))) float nsomod_game_fps(void) {
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    while (!gFrameTimes.empty() && now - gFrameTimes.front() > 1.0) gFrameTimes.pop_front();
+    return M.live ? float(gFrameTimes.size()) : 0.0f;
+}
+#if 0   /* dropped with the overlay */
+/* Optional (embed/nsomod.h): show the game's real frame rate (logic frames per second, rolling 1 s) on the picture. */
+extern "C" __attribute__((visibility("default"))) void nsomod_show_fps(bool on) { gShowFps = on ? 1 : 0; }
+#endif
 extern "C" __attribute__((visibility("default"))) void nsomod_set_target(int width, int height, int refresh_hz) {
     if (width > 0 && height > 0) { M.hostW = uint32_t(width); M.hostH = uint32_t(height); }
     if (refresh_hz > 0) M.refresh = uint32_t(refresh_hz);

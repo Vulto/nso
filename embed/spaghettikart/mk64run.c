@@ -285,6 +285,7 @@ int main(int argc, char **argv)
             src = (Rectangle){ 0, 0, (float)f.width, (float)f.height };
             aspect = (f.aspect_x > 0 && f.aspect_y > 0) ? (float)f.aspect_x / (float)f.aspect_y : (float)f.width / (float)f.height;
         }
+        if (getenv("MK64RUN_DEBUG") && frame % 200 == 0) fprintf(stderr, "mk64run: frame %ld texture id %u %dx%d flip %d aspect %d:%d rgb24 %p\n", frame, tex.id, tex.width, tex.height, src.height < 0, f.aspect_x, f.aspect_y, (void *)f.rgb24);
         BeginDrawing();
         ClearBackground(BLACK);
         if (tex.id) {

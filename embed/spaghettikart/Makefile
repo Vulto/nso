@@ -27,15 +27,19 @@ CMAKE_ARGS := -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_C
   -DCMAKE_C_COMPILER_LAUNCHER=$(abspath addpic.sh) -DCMAKE_CXX_COMPILER_LAUNCHER=$(abspath addpic.sh) -DNSO_BUILD=ON -DBUILD_TESTING=OFF
 # A dev checkout reuses the sources its own build-cmake already fetched (no network); a fresh tree
 # (the Ports tab build) lets CMake fetch them at the commits SpaghettiKart pins.
-FC ?= $(SSA)/build-cmake/_deps
+# (not named FC: that is make's Fortran compiler variable, so ?= never took effect)
+NSO_DEPS ?= $(SSA)/build-cmake/_deps
 CMAKE_ARGS += $(foreach d,DR_LIBS:dr_libs IMGUI:imgui MONOCYPHER:monocypher PRISM:prism THREADPOOL:threadpool TINYXML2:tinyxml2 TOMLPLUSPLUS:tomlplusplus YAML-CPP:yaml-cpp,\
-  $(if $(wildcard $(FC)/$(word 2,$(subst :, ,$(d)))-src),-DFETCHCONTENT_SOURCE_DIR_$(word 1,$(subst :, ,$(d)))=$(FC)/$(word 2,$(subst :, ,$(d)))-src))
-# CORE_GL=1: libultraship's rlgl backend (gfx_rlgl) and NSO's audio_pull path (no SDL, no raw GL, no audio
-# thread) instead of its OpenGL/SDL ones. Not the default yet: built, not run-tested.
-CORE_GL ?=
-ifneq ($(CORE_GL),)
-CMAKE_ARGS += -DCMAKE_CXX_FLAGS="-DNSO_CORE_GL -I$(RAYLIB_INC)" -DCMAKE_C_FLAGS="-DNSO_CORE_GL"
+  $(if $(wildcard $(NSO_DEPS)/$(word 2,$(subst :, ,$(d)))-src),-DFETCHCONTENT_SOURCE_DIR_$(word 1,$(subst :, ,$(d)))=$(NSO_DEPS)/$(word 2,$(subst :, ,$(d)))-src))
+# NSO_CORE_GL: the renderer runs in raylib's OpenGL 3.3 core context (a vertex array object, ...): always.
+# RLGL=1 (also NSO_RLGL): libultraship's rlgl backend (gfx_rlgl) and NSO's audio_pull path (no SDL, no raw GL,
+# no audio thread) instead of its OpenGL/SDL ones. Not the default: built, not yet run-tested.
+RLGL ?=
+SK_DEFS := -DNSO_CORE_GL
+ifneq ($(RLGL),)
+SK_DEFS += -DNSO_RLGL
 endif
+CMAKE_ARGS += -DCMAKE_CXX_FLAGS="$(SK_DEFS) -I$(RAYLIB_INC)" -DCMAKE_C_FLAGS="$(SK_DEFS)"
 # more -D options (nso-build.sh: dr_libs from its pinned archive)
 CMAKE_EXTRA ?=
 CMAKE_ARGS += $(CMAKE_EXTRA)
@@ -80,6 +84,11 @@ $(B)/nsorlver.o: nsorlver.c
 	@mkdir -p $(B)
 	$(CC) -std=gnu11 -fPIC -O2 -Wall -Wextra -Werror -I$(RAYLIB_INC) -c $< -o $@
 
+# nsofps.o (overlay into the module's texture) is not linked any more; nsofps.c stays for reference.
+$(B)/nsofps.o: nsofps.c
+	@mkdir -p $(B)
+	$(CC) -std=gnu11 -fPIC -O2 -Wall -Wextra -Werror -I$(RAYLIB_INC) -c $< -o $@
+
 $(B)/nsoheap.o: nsoheap.cpp nsoheap.h
 	@mkdir -p $(B)
 	$(CXX) -std=gnu++20 -fPIC -O3 -Wall -Wextra -Werror -c $< -o $@
@@ -97,10 +106,10 @@ $(B)/libmk64game.so: $(GAME_O) heap.syms
 
 # Everything the game library uses from libultraship's static archives is kept in the engine
 # library (--undefined), which exports it.
-$(B)/libspaghettikartmod.so: $(B)/spaghettimod.o $(B)/nsoheap.o $(B)/nsorlver.o $(ENGINE_O) $(B)/libmk64game.so
+$(B)/libspaghettikartmod.so: $(B)/spaghettimod.o $(B)/nsoheap.o $(B)/nsorlver.o  $(ENGINE_O) $(B)/libmk64game.so
 	@nm -D --undefined-only $(B)/libmk64game.so | awk '$$1 == "U" && $$2 !~ /@/ {print "-Wl,--undefined=" $$2}' >$(B)/undef.rsp
 	@printf '%s\n' $(ENGINE_O) >$(B)/engine.rsp
-	$(CXX) -shared -o $@ $(B)/spaghettimod.o $(B)/nsoheap.o $(B)/nsorlver.o @$(B)/engine.rsp @$(B)/undef.rsp \
+	$(CXX) -shared -o $@ $(B)/spaghettimod.o $(B)/nsoheap.o $(B)/nsorlver.o  @$(B)/engine.rsp @$(B)/undef.rsp \
 	    -L$(B) -lmk64game -Wl,-rpath,'$$ORIGIN' -Wl,-Bsymbolic -Wl,-z,nodelete -Wl,--build-id=sha1 \
 	    -pthread $(LIBS) -lGL -lX11 -lz -ldl
 

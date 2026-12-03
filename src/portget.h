@@ -88,13 +88,13 @@ const PortAsset port_assets[] = {
       "libsf64game.so",
       "roms/N64", 12582912,
       "d8b1088520f7c5f81433292a9258c1184afa1457,09f0d105f476b00efa5303a3ebc42e60a7753b7a", 1, "saves/n64/starship" },
-    /* Mario Kart 64: SpaghettiKart (nso-dev tag nso-20261201b) with libultraship at nso-20261201b
+    /* Mario Kart 64: SpaghettiKart (nso-dev tag nso-mk64-m2c, 67a9da26) with libultraship at tag nso-mk64-m2c (4a4aac50)
      * and Torch at the upstream pin, built here with embed/spaghettikart (libspaghettikartmod.so,
      * NSO's module, and libmk64game.so, the game) plus mk64.o2r made from the user's ROM and
      * spaghetti.o2r; the US cart, .z64 */
     { "repos/n64/spaghettikart", "spaghettikart", "ports/N64/spaghettikart", "libspaghettikartmod.so",
-      "https://github.com/nso-dev/SpaghettiKart/archive/refs/tags/nso-20261201b.tar.gz",
-      "72ef77436888c9f1b85f09cb37d99d081fcefb2c2e2169992bfb7ec737b9e3f1",
+      "https://github.com/nso-dev/SpaghettiKart/archive/refs/tags/nso-mk64-m2c.tar.gz",
+      "40b9a33014ba969dd656073593cf5fd82e2fed49bb1f341c2bce3c8d718dc8ab",
       "libmk64game.so",
       "roms/N64", 12582912, "579c48e211ae952530ffc8738709f078d5dd215e", 1, "saves/n64/spaghettikart" },
 };
