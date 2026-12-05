@@ -53,7 +53,8 @@ static void Version_SelPath(int sys, char *dst, size_t n)
 static void Version_ParseGame(int sys, const GameEntry *g, VersionInfo *v)
 {
     Version_Parse(g ? g->title : NULL, g ? g->rom : NULL, Version_SysId(sys),
-                  NULL, NULL, v);
+                  (g && g->group && g->group[0]) ? g->group : NULL,
+                  (g && g->version && g->version[0]) ? g->version : NULL, v);
 }
 
 static const char *Version_MednafenMod(int sys)
@@ -174,6 +175,18 @@ static const GameEntry *Version_BestCatalog(int sys, const char *name)
     return CatPick_Best(verOrigin[sys], verOriginN[sys] ? *verOriginN[sys] : 0, name);
 }
 
+/* Follow GameEntry.group so an odd title ("007 - GoldenEye") uses the
+ * canonical catalog row ("GoldenEye 007"). */
+static const GameEntry *Version_CanonicalCatalog(int sys, const char *name)
+{
+    const GameEntry *cat = Version_BestCatalog(sys, name);
+    if (cat && cat->group && cat->group[0]) {
+        const GameEntry *canon = Version_BestCatalog(sys, cat->group);
+        if (canon) return canon;
+    }
+    return cat;
+}
+
 /* Catalog title for a live/folder game, looked up by ROM basename
  * ("Battle Tank (U).nes" -> "Garry Kitchen's Battletank"). */
 static const char *Version_CatalogTitle(int sys, const GameEntry *g)
@@ -218,11 +231,13 @@ static void Version_ApplyCatalog(int sys)
             : (verRaw[sys][i].title ? verRaw[sys][i].title : "");
         const GameEntry *cat;
         if (Version_IsPort(sys, i)) continue;
-        cat = Version_BestCatalog(sys, name);
+        cat = Version_CanonicalCatalog(sys, name);
         if (!cat) continue;
         if (cat->title && cat->title[0]) {
             snprintf(verTitle[sys][i], sizeof(verTitle[sys][i]), "%s", cat->title);
             verRaw[sys][i].title = verTitle[sys][i];
+            if (verFolderTitle[sys][i][0])
+                snprintf(verFolderTitle[sys][i], sizeof(verFolderTitle[sys][i]), "%s", cat->title);
         }
         if (cat->boxartPath && cat->boxartPath[0]
             && (!verRaw[sys][i].boxartPath || !verRaw[sys][i].boxartPath[0])) {
@@ -294,6 +309,7 @@ static int Version_UnmatchedCatalog(int sys, const GameEntry **dst, int cap)
         int matched = 0;
         if (!e->title || !e->title[0]) continue;
         if (Version_EntryIsPort(e)) continue;
+        if (e->group && e->group[0]) continue;   /* title alias, not its own game */
         Gs_Norm(e->title, eNorm, sizeof(eNorm));
         if (!eNorm[0]) continue;
         for (int h = 0; h < nHave; h++)
@@ -879,7 +895,7 @@ static void Version_PickTitle(int sys, VerGroup *g)
         snprintf(g->title, sizeof(g->title), "%s", v.base[0] ? v.base : (verSrc[sys][g->raw[0]].title ? verSrc[sys][g->raw[0]].title : ""));
         lookup = g->title;
     }
-    cat = Version_BestCatalog(sys, lookup && lookup[0] ? lookup : g->title);
+    cat = Version_CanonicalCatalog(sys, lookup && lookup[0] ? lookup : g->title);
     if (cat && cat->title && cat->title[0])
         snprintf(g->title, sizeof(g->title), "%s", cat->title);
 }
@@ -962,6 +978,34 @@ static int Version_FindKey(int sys, const char *key, int nGrp, const VerGroup *g
     return -1;
 }
 
+/* Another folder group with the same normalized title, when a PC port
+ * also uses that title: both ROM folders share one tile with the port. */
+static int Version_FolderMergeInto(int sys, int i, int nBuilt, VerGroup *built)
+{
+    char nk[VERSION_NAME];
+    int srcN = (verSrc[sys] && verSrcN[sys]) ? *verSrcN[sys] : 0;
+    int hasPort = 0;
+    Version_RawNorm(sys, i, nk, sizeof(nk));
+    if (!nk[0] || !built) return -1;
+    for (int p = 0; p < srcN; p++) {
+        char pn[VERSION_NAME];
+        if (!Version_IsPort(sys, p)) continue;
+        Version_RawNorm(sys, p, pn, sizeof(pn));
+        if (pn[0] && strcmp(pn, nk) == 0) { hasPort = 1; break; }
+    }
+    if (!hasPort) return -1;
+    for (int g = 0; g < nBuilt; g++) {
+        if (strncmp(built[g].key, "folder:", 7) != 0) continue;
+        for (int m = 0; m < built[g].n; m++) {
+            char have[VERSION_NAME];
+            if (built[g].raw[m] == i) return g;
+            Version_RawNorm(sys, built[g].raw[m], have, sizeof(have));
+            if (have[0] && strcmp(have, nk) == 0) return g;
+        }
+    }
+    return -1;
+}
+
 static void Version_Rebuild(int sys)
 {
     int srcN = (verSrc[sys] && verSrcN[sys]) ? *verSrcN[sys] : 0;
@@ -996,6 +1040,12 @@ static void Version_Rebuild(int sys)
             if (pass == 1 && hasFolder) continue;
             if (hasFolder) {
                 snprintf(key, sizeof(key), "%s", verFolderKey[sys][i]);
+                gi = Version_FolderMergeInto(sys, i, nBuilt, built);
+                if (gi >= 0) {
+                    if (built[gi].n < VERSION_MAX_MEMBERS)
+                        built[gi].raw[built[gi].n++] = i;
+                    continue;
+                }
             } else {
                 Version_RawNorm(sys, i, nk, sizeof(nk));
                 gi = -1;
@@ -1031,7 +1081,7 @@ static void Version_Rebuild(int sys)
                     gi = -1;
                 }
                 if (Version_IsPort(sys, i) && nk[0])
-                    snprintf(key, sizeof(key), "name:%s", nk);
+                    snprintf(key, sizeof(key), "name:%.154s", nk);
                 else
                     snprintf(key, sizeof(key), "loose:%d", i);
             }

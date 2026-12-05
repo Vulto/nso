@@ -55,6 +55,8 @@ typedef struct {
     bool externalSlots; /* child implements the external save/load slot protocol */
     bool crtHook;       /* the port's renderer is built with tools/soh-nsocrt.patch: it runs shaders/crtgeom.glsl itself
                            (NSO_CRTGEOM_SHADER / _PARAMS) and draws the frame NSO captures for its menu plain */
+    const char *group;    /* NULL = group by title; else force the group title (version.h) */
+    const char *version;  /* NULL = label from the file; else force the version label */
 } GameEntry;
 
 void Nso_PlatformInit(PlatformEntry *p);

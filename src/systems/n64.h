@@ -115,6 +115,11 @@ GameEntry n64_games[] = {
         .binary = "./ProjectMidas",   /* release build, 32-bit; boots straight into the game; midas.ini [data] rom= ../../../roms/N64/GoldenEye007 (the stock (U) cart) */
         .orient = SLOT_ORIENT_INHERIT,
     },
+    {   /* not a second game: groups the 16 MB "007 - GoldenEye.v64" dump with GoldenEye 007 */
+        .title = "007 - GoldenEye",
+        .group = "GoldenEye 007",
+        .orient = SLOT_ORIENT_INHERIT,
+    },
     {
         .title = "Killer Instinct Gold",
         .boxartPath = "assets/images/systems/n64/KillerInstinctGold.png",

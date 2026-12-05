@@ -95,7 +95,10 @@ bool Status_Known(const GameEntry *g)
 
 void Status_Tally(const GameEntry *games, int n, int counts[ST_COUNT])
 {
-    for (int i = 0; i < n; i++) counts[Status_Classify(&games[i])]++;
+    for (int i = 0; i < n; i++) {
+        if (games[i].group && games[i].group[0]) continue;   /* title alias, not its own game */
+        counts[Status_Classify(&games[i])]++;
+    }
 }
 
 int Status_Percent(int count, int total)

@@ -47,24 +47,28 @@ static void check_sys(const char *name, const GameEntry *g, int n,
                       int want[ST_COUNT], int out[ST_COUNT])
 {
     int counts[ST_COUNT] = { 0 };
+    int listed = 0;
     char label[64];
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
+        if (g[i].group && g[i].group[0]) continue;   /* title alias, not its own game */
+        listed++;
         if (!Status_Known(&g[i])) {
             fprintf(stderr, "%s: unclassified dir: %s\n", name, g[i].dir);
             fails++;
         }
+    }
     Status_Tally(g, n, counts);
-    expect(name, counts[0] + counts[1] + counts[2] + counts[3], n);
+    expect(name, counts[0] + counts[1] + counts[2] + counts[3], listed);
     snprintf(label, sizeof(label), "%s recomp", name);   expect(label, counts[ST_RECOMP], want[ST_RECOMP]);
     snprintf(label, sizeof(label), "%s native", name);   expect(label, counts[ST_NATIVE], want[ST_NATIVE]);
     snprintf(label, sizeof(label), "%s emulated", name); expect(label, counts[ST_EMULATED], want[ST_EMULATED]);
     snprintf(label, sizeof(label), "%s none", name);     expect(label, counts[ST_NONE], want[ST_NONE]);
     printf("%s: %d games — recomp %d (%d%%), native %d (%d%%), emulated %d (%d%%), none %d (%d%%)\n",
-           name, n,
-           counts[ST_RECOMP], Status_Percent(counts[ST_RECOMP], n),
-           counts[ST_NATIVE], Status_Percent(counts[ST_NATIVE], n),
-           counts[ST_EMULATED], Status_Percent(counts[ST_EMULATED], n),
-           counts[ST_NONE], Status_Percent(counts[ST_NONE], n));
+           name, listed,
+           counts[ST_RECOMP], Status_Percent(counts[ST_RECOMP], listed),
+           counts[ST_NATIVE], Status_Percent(counts[ST_NATIVE], listed),
+           counts[ST_EMULATED], Status_Percent(counts[ST_EMULATED], listed),
+           counts[ST_NONE], Status_Percent(counts[ST_NONE], listed));
     for (int t = 0; t < ST_COUNT; t++) out[t] += counts[t];
 }
 
@@ -76,7 +80,12 @@ int main(void)
     check_sys("Nintendo 64", n64_games, n64_game_count, (int[ST_COUNT]){ 7, 12, 0, 222 }, counts);
     check_sys("GameCube", gamecube_games, gamecube_game_count, (int[ST_COUNT]){ 0, 4, 0, 0 }, counts);
     check_sys("Mega Drive", megadrive_games, megadrive_game_count, (int[ST_COUNT]){ 0, 0, 447, 0 }, counts);
-    total = nes_game_count + snes_game_count + n64_game_count + gamecube_game_count + megadrive_game_count;
+    total = 0;
+    for (int i = 0; i < nes_game_count; i++) if (!nes_games[i].group || !nes_games[i].group[0]) total++;
+    for (int i = 0; i < snes_game_count; i++) if (!snes_games[i].group || !snes_games[i].group[0]) total++;
+    for (int i = 0; i < n64_game_count; i++) if (!n64_games[i].group || !n64_games[i].group[0]) total++;
+    for (int i = 0; i < gamecube_game_count; i++) if (!gamecube_games[i].group || !gamecube_games[i].group[0]) total++;
+    for (int i = 0; i < megadrive_game_count; i++) if (!megadrive_games[i].group || !megadrive_games[i].group[0]) total++;
     expect("sum of categories", counts[0] + counts[1] + counts[2] + counts[3], total);
     if (counts[ST_RECOMP] <= 0 || counts[ST_NATIVE] <= 0 || counts[ST_EMULATED] <= 0 || counts[ST_NONE] <= 0) {
         fprintf(stderr, "a category is empty\n");
