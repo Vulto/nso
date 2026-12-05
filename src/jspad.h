@@ -19,5 +19,7 @@ bool JsPad_Down(int kind, int idx);    /* is that button / axis half held on any
 bool JsPad_TakePress(int *kind, int *idx, char *devId, size_t n);
 /* Mednafen's id of the first js device, without keeping it open. */
 bool JsPad_FirstId(char *out, size_t n);
+/* Mednafen ids of every connected js device, in js order. Returns the count. */
+int JsPad_ListIds(char ids[][40], int max);
 
 #endif /* NSO_JSPAD_H */

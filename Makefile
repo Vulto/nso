@@ -3,18 +3,18 @@ CFLAGS := -std=c23 -Wall -Wextra -Isrc -Wextra -Werror -O3
 SRC := src/main.c src/menu_launcher.c src/n64pad.c src/jspad.c
 HDRS := src/nso.h src/launch.h src/scrape.h src/systems/nes.h src/systems/snes.h \
 	src/systems/n64.h src/systems/gamecube.h src/systems/megadrive.h src/savestate.h src/repos.h src/lang.h src/order.h \
-	src/embed.h src/sfx.h src/menu_launcher.h embed/nsomod.h src/sort.h src/sortpanel.h src/gridlayout.h
+	src/embed.h src/sfx.h src/menu_launcher.h systems/nsomod.h src/sort.h src/sortpanel.h src/gridlayout.h
 HDRS += src/gamesel.h src/gamesel_ui.h src/hide.h src/fav.h src/covers.h src/sneslist.h src/syslist.h
 HDRS += src/status.h src/statuspanel.h src/enteranim.h src/rewindanim.h src/rewind.h src/crtgeom.h src/crtparams.h src/n64pad.h
 HDRS += src/update.h src/padmap.h src/padui.h src/jspad.h src/version.h src/version_ui.h src/sysstatus.h
 HDRS += src/romid.h src/catpick.h src/portget.h src/portsrc.h src/portset.h
 # built into nso (portsrc.h): the PC Ports tab builds SM64 and Star Fox 64 from them on the user's machine
-HDRS += embed/nsomod.h embed/sm64/Makefile embed/sm64/sm64mod.c embed/sm64/sm64glue.c embed/sm64/reloc.h embed/sm64/nso-build.sh
-HDRS += embed/starship/Makefile embed/starship/starshipmod.cpp embed/starship/addpic.sh embed/starship/nso-build.sh
-HDRS += embed/spaghettikart/Makefile embed/spaghettikart/spaghettimod.cpp embed/spaghettikart/addpic.sh
-HDRS += embed/spaghettikart/nsoheap.cpp embed/spaghettikart/nsoheap.h embed/spaghettikart/heap.syms
-HDRS += embed/spaghettikart/nso_noextern.h
-HDRS += embed/spaghettikart/nso-build.sh
+HDRS += systems/nsomod.h systems/n64/sm64/Makefile systems/n64/sm64/sm64mod.c systems/n64/sm64/sm64glue.c systems/n64/sm64/reloc.h systems/n64/sm64/nso-build.sh
+HDRS += systems/n64/starship/Makefile systems/n64/starship/starshipmod.cpp systems/n64/starship/addpic.sh systems/n64/starship/nso-build.sh
+HDRS += systems/n64/spaghettikart/Makefile systems/n64/spaghettikart/spaghettimod.cpp systems/n64/spaghettikart/addpic.sh
+HDRS += systems/n64/spaghettikart/nsoheap.cpp systems/n64/spaghettikart/nsoheap.h systems/n64/spaghettikart/heap.syms
+HDRS += systems/n64/spaghettikart/nso_noextern.h
+HDRS += systems/n64/spaghettikart/nso-build.sh
 
 ifeq ($(OS),Windows_NT)
 WINCC := $(CC)
@@ -32,7 +32,7 @@ all: linux
 
 linux: nso nso-norumble.so
 
-# Shared raylib (embed/nsomod.h): nso links raylib whole and exports raylib's API (and only it), so
+# Shared raylib (systems/nsomod.h): nso links raylib whole and exports raylib's API (and only it), so
 # a port module calls NSO's own raylib / rlgl in NSO's GL context without linking raylib itself.
 RAYLIB_INC ?= /usr/local/include
 RAYLIB_DYNLIST := build-release/raylib.dynlist
@@ -69,31 +69,59 @@ dist/nso: $(SRC) $(HDRS) src/assetpack.c src/assetpack.h build-release/assets-pa
 	mkdir -p dist
 	$(CC) $(CFLAGS) -DNSO_RELEASE -DNSO_VERSION=\"$(VERSION)\" -pthread -o dist/nso $(SRC) src/assetpack.c 		build-release/assets-pack.o $(RELEASE_LIBS)
 
-# Layout: nso, the bundled Mednafen, and nso-norumble.so (LD_PRELOAD when
-# Rumble is off). Mednafen is built out-of-tree; copy the binary to
+# mupen64plus (the N64 ROMs), third-party, GPL-2.0-or-later: mupen64plus-core, -ui-console,
+# -audio-sdl, -input-sdl and -rsp-hle (github.com/mupen64plus) and the GLideN64 video plugin
+# (github.com/gonetz/GLideN64), each its own git checkout at the repo root like mednafen/.
+# `make mupen64plus` builds them in place (NSO's dev build runs them from there).
+MUPEN_API := $(CURDIR)/mupen64plus-core/src/api
+MUPEN_BIN := mupen64plus-ui-console/projects/unix/mupen64plus mupen64plus-core/projects/unix/libmupen64plus.so.2 \
+	GLideN64/build/plugin/Release/mupen64plus-video-GLideN64.so mupen64plus-audio-sdl/projects/unix/mupen64plus-audio-sdl.so \
+	mupen64plus-input-sdl/projects/unix/mupen64plus-input-sdl.so mupen64plus-rsp-hle/projects/unix/mupen64plus-rsp-hle.so
+MUPEN_DATA := mupen64plus-core/data/mupen64plus.ini mupen64plus-core/data/font.ttf \
+	mupen64plus-input-sdl/data/InputAutoCfg.ini GLideN64/ini/GLideN64.custom.ini
+
+.PHONY: mupen64plus
+mupen64plus:
+	$(MAKE) -C mupen64plus-core/projects/unix all
+	for p in ui-console audio-sdl input-sdl rsp-hle; do $(MAKE) -C mupen64plus-$$p/projects/unix all APIDIR=$(MUPEN_API) || exit 1; done
+	cmake -S GLideN64/src -B GLideN64/build -DMUPENPLUSAPI=On -DCMAKE_BUILD_TYPE=Release
+	cmake --build GLideN64/build --parallel
+
+# Release layout: mupen64plus/ next to nso (src/main.c NsoBundledMupen): the front end, the core,
+# the plugins, data/ and every project's license.
+build-release/mupen64plus: $(MUPEN_BIN) $(MUPEN_DATA)
+	rm -rf $@ && mkdir -p $@/data $@/LICENSES
+	cp -f $(MUPEN_BIN) $@/
+	cp -f $(MUPEN_DATA) $@/data/
+	for p in core ui-console audio-sdl input-sdl rsp-hle; do cp -f mupen64plus-$$p/LICENSES $@/LICENSES/mupen64plus-$$p.txt; done
+	cp -f GLideN64/LICENSE $@/LICENSES/GLideN64.txt
+
+# Layout: nso, the bundled Mednafen, the bundled mupen64plus/ folder and nso-norumble.so (LD_PRELOAD
+# when Rumble is off). Mednafen is built out-of-tree; copy the binary to
 # build-release/mednafen first (see the release notes).
-dist/$(RELEASE_NAME).tar.gz: dist/nso nso-norumble.so README.md CHANGELOG.md
+dist/$(RELEASE_NAME).tar.gz: dist/nso nso-norumble.so README.md CHANGELOG.md build-release/mupen64plus
 	@test -x build-release/mednafen || { echo "make release: missing build-release/mednafen"; exit 1; }
 	mkdir -p dist/$(RELEASE_NAME)
 	cp -f dist/nso nso-norumble.so build-release/mednafen README.md CHANGELOG.md dist/$(RELEASE_NAME)/
+	rm -rf dist/$(RELEASE_NAME)/mupen64plus && cp -rf build-release/mupen64plus dist/$(RELEASE_NAME)/
 	chmod +x dist/$(RELEASE_NAME)/nso dist/$(RELEASE_NAME)/mednafen
 	tar -C dist -czf $@ $(RELEASE_NAME)
 	@echo "Wrote $@"
 
 # PC ports NSO gets ready by itself (src/portget.h). NSO never ships a port: the user's NSO downloads
 # the port's official release from its own project, plus this asset, attached to the NSO release
-# (vVERSION) next to the NSO tarball. It holds only NSO's own compatibility module (embed/<id>).
+# (vVERSION) next to the NSO tarball. It holds only NSO's own compatibility module (systems/<system>/<id>).
 # SM64 and Star Fox 64 have no asset: NSO's module sources are built into nso (src/portsrc.h) and
 # the user's NSO builds them with the port's official source (sm64ex, Starship) against the user's
 # own ROM (portget.h "build" ports).
 PORT_ASSETS := dist/ports/nso-compat-smb-linux-x86_64.tar.gz
 port-assets: $(PORT_ASSETS)
 
-dist/ports/nso-compat-smb-linux-x86_64.tar.gz: embed/smb/Makefile embed/smb/smbcompat.c embed/nsomod.h
-	$(MAKE) -C embed/smb clean
-	$(MAKE) -C embed/smb
+dist/ports/nso-compat-smb-linux-x86_64.tar.gz: systems/nes/smb/Makefile systems/nes/smb/smbcompat.c systems/nsomod.h
+	$(MAKE) -C systems/nes/smb clean
+	$(MAKE) -C systems/nes/smb
 	rm -rf dist/ports/smb && mkdir -p dist/ports/smb
-	cp -f embed/smb/build/libnsosmb.so dist/ports/smb/
+	cp -f systems/nes/smb/build/libnsosmb.so dist/ports/smb/
 	tar -C dist/ports -czf $@ smb
 	cd dist/ports && sha256sum $(notdir $@) > $(notdir $@).sha256
 	@echo "Wrote $@"
@@ -102,19 +130,19 @@ dist/ports/nso-compat-smb-linux-x86_64.tar.gz: embed/smb/Makefile embed/smb/smbc
 nso-norumble.so: src/norumble.c
 	$(CC) $(CFLAGS) -shared -fPIC -o $@ $<
 
-# In-process modules: SMB Vanilla's compatibility module (embed/smb), Mega Man 3
+# In-process modules: SMB Vanilla's compatibility module (systems/nes/smb), Mega Man 3
 # (repos/nes/mm3-recomp), SMW, Star Fox SNES recomp, sm64ex, and AeroGauge
 # (repos/n64/aerogauge-recomp, which carries its NSO adapter), and Star Fox 64
-# (Starship, embed/starship). Mario Kart 64 (embed/spaghettikart) is built only by its
+# (Starship, systems/n64/starship). Mario Kart 64 (systems/n64/spaghettikart) is built only by its
 # nso-build.sh (PC Ports tab), which patches a clean pinned source first.
 embed:
-	$(MAKE) -C embed/smb
-	$(MAKE) -C embed/mm3
-	$(MAKE) -C embed/smw
+	$(MAKE) -C systems/nes/smb
+	$(MAKE) -C systems/nes/mm3
+	$(MAKE) -C systems/snes/smw
 	cmake -S repos/snes/starfox-recomp -B repos/snes/starfox-recomp/build -DCMAKE_BUILD_TYPE=Release
 	cmake --build repos/snes/starfox-recomp/build --target StarFoxNSOMod --parallel
-	$(MAKE) -C embed/sm64 install
-	$(MAKE) -C embed/starship install
+	$(MAKE) -C systems/n64/sm64 install
+	$(MAKE) -C systems/n64/starship install
 	cmake -S repos/n64/aerogauge-recomp -B repos/n64/aerogauge-recomp/build -DCMAKE_BUILD_TYPE=Release
 	cmake --build repos/n64/aerogauge-recomp/build --target aerogauge_nso --parallel
 
@@ -134,83 +162,84 @@ check: export ALSA_CONFIG_PATH = /dev/null
 check: src/scrape_test.c src/scrape.h src/savestate_test.c src/savestate.h \
 		src/repos_test.c src/repos.h tools/repo_sync.sh src/lang_test.c src/lang.h \
 		src/launch_test.c src/launch.h src/input_test.c src/nso.h src/n64pad.h \
-		src/order_test.c src/order.h src/gridlayout_test.c src/gridlayout.h src/embed_test.c src/embed.h embed/nsomod.h \
+		src/order_test.c src/order.h src/gridlayout_test.c src/gridlayout.h src/embed_test.c src/embed.h systems/nsomod.h \
 		src/sfx_test.c src/sfx.h src/sort_test.c src/sort.h src/catalog_test.c src/systems/nes.h \
 		src/systems/snes.h src/systems/n64.h src/systems/gamecube.h src/systems/megadrive.h \
-		embed/sm64/reloc_test.c embed/sm64/reloc.h src/padmap_test.c src/padmap.h \
+		systems/n64/sm64/reloc_test.c systems/n64/sm64/reloc.h src/padmap_test.c src/padmap.h \
 		src/version_test.c src/version.h src/version_scan_test.c src/sysstatus_test.c src/sysstatus.h \
 		src/update_test.c src/update.h
-	$(CC) $(CFLAGS) -o scrape_test src/scrape_test.c
-	./scrape_test
-	$(CC) $(CFLAGS) -o romid_test src/romid_test.c
-	./romid_test
-	$(CC) $(CFLAGS) -o update_test src/update_test.c
-	./update_test
-	$(CC) $(CFLAGS) -o savestate_test src/savestate_test.c
-	./savestate_test
-	$(CC) $(CFLAGS) -o repos_test src/repos_test.c
-	./repos_test
-	$(CC) $(CFLAGS) -o portget_test src/portget_test.c
-	./portget_test
-	$(CC) $(CFLAGS) -o lang_test src/lang_test.c
-	./lang_test
-	$(CC) $(CFLAGS) -o launch_test src/launch_test.c -lm
-	./launch_test
-	$(CC) $(CFLAGS) -o input_test src/input_test.c
-	./input_test
-	$(CC) $(CFLAGS) -o order_test src/order_test.c
-	./order_test
-	$(CC) $(CFLAGS) -o gridlayout_test src/gridlayout_test.c -lm
-	./gridlayout_test
-	$(CC) $(CFLAGS) -o sort_test src/sort_test.c
-	./sort_test
-	$(CC) $(CFLAGS) -o catalog_test src/catalog_test.c
-	./catalog_test
-	$(CC) $(CFLAGS) -o gamesel_test src/gamesel_test.c
-	./gamesel_test
-	$(CC) $(CFLAGS) -o sneslist_test src/sneslist_test.c
-	./sneslist_test
-	$(CC) $(CFLAGS) -o hide_test src/hide_test.c
-	./hide_test
-	$(CC) $(CFLAGS) -o fav_test src/fav_test.c
-	./fav_test
-	$(CC) $(CFLAGS) -o covers_test src/covers_test.c
-	./covers_test
-	$(CC) $(CFLAGS) -o coverreveal_test src/coverreveal_test.c
-	./coverreveal_test
-	$(CC) $(CFLAGS) -o status_test src/status_test.c
-	./status_test
-	$(CC) $(CFLAGS) -o sysstatus_test src/sysstatus_test.c
-	./sysstatus_test
-	$(CC) $(CFLAGS) -o enteranim_test src/enteranim_test.c -lm
-	./enteranim_test
-	$(CC) $(CFLAGS) -o rewindanim_test src/rewindanim_test.c -lm
-	./rewindanim_test
-	$(CC) $(CFLAGS) -o hideanim_test src/hideanim_test.c -lm
-	./hideanim_test
-	$(CC) $(CFLAGS) -o embed_test src/embed_test.c -lm
-	./embed_test
-	$(CC) $(CFLAGS) -fPIC -shared -o sharedrl_testmod.so src/sharedrl_testmod.c
+	mkdir -p tests
+	$(CC) $(CFLAGS) -o tests/scrape_test src/scrape_test.c
+	./tests/scrape_test
+	$(CC) $(CFLAGS) -o tests/romid_test src/romid_test.c
+	./tests/romid_test
+	$(CC) $(CFLAGS) -o tests/update_test src/update_test.c
+	./tests/update_test
+	$(CC) $(CFLAGS) -o tests/savestate_test src/savestate_test.c
+	./tests/savestate_test
+	$(CC) $(CFLAGS) -o tests/repos_test src/repos_test.c
+	./tests/repos_test
+	$(CC) $(CFLAGS) -o tests/portget_test src/portget_test.c
+	./tests/portget_test
+	$(CC) $(CFLAGS) -o tests/lang_test src/lang_test.c
+	./tests/lang_test
+	$(CC) $(CFLAGS) -o tests/launch_test src/launch_test.c -lm
+	./tests/launch_test
+	$(CC) $(CFLAGS) -o tests/input_test src/input_test.c
+	./tests/input_test
+	$(CC) $(CFLAGS) -o tests/order_test src/order_test.c
+	./tests/order_test
+	$(CC) $(CFLAGS) -o tests/gridlayout_test src/gridlayout_test.c -lm
+	./tests/gridlayout_test
+	$(CC) $(CFLAGS) -o tests/sort_test src/sort_test.c
+	./tests/sort_test
+	$(CC) $(CFLAGS) -o tests/catalog_test src/catalog_test.c
+	./tests/catalog_test
+	$(CC) $(CFLAGS) -o tests/gamesel_test src/gamesel_test.c
+	./tests/gamesel_test
+	$(CC) $(CFLAGS) -o tests/sneslist_test src/sneslist_test.c
+	./tests/sneslist_test
+	$(CC) $(CFLAGS) -o tests/hide_test src/hide_test.c
+	./tests/hide_test
+	$(CC) $(CFLAGS) -o tests/fav_test src/fav_test.c
+	./tests/fav_test
+	$(CC) $(CFLAGS) -o tests/covers_test src/covers_test.c
+	./tests/covers_test
+	$(CC) $(CFLAGS) -o tests/coverreveal_test src/coverreveal_test.c
+	./tests/coverreveal_test
+	$(CC) $(CFLAGS) -o tests/status_test src/status_test.c
+	./tests/status_test
+	$(CC) $(CFLAGS) -o tests/sysstatus_test src/sysstatus_test.c
+	./tests/sysstatus_test
+	$(CC) $(CFLAGS) -o tests/enteranim_test src/enteranim_test.c -lm
+	./tests/enteranim_test
+	$(CC) $(CFLAGS) -o tests/rewindanim_test src/rewindanim_test.c -lm
+	./tests/rewindanim_test
+	$(CC) $(CFLAGS) -o tests/hideanim_test src/hideanim_test.c -lm
+	./tests/hideanim_test
+	$(CC) $(CFLAGS) -o tests/embed_test src/embed_test.c -lm
+	./tests/embed_test
+	$(CC) $(CFLAGS) -fPIC -shared -o tests/sharedrl_testmod.so src/sharedrl_testmod.c
 	# linked as dist/nso is (static raylib, its API exported); the dev nso uses libraylib.so if there is one
-	$(CC) $(CFLAGS) -pthread -o sharedrl_test src/sharedrl_test.c $(RELEASE_LIBS)
-	./sharedrl_test ./sharedrl_testmod.so
-	nm -D --defined-only sharedrl_test | grep -qw rlDrawRenderBatchActive   # exports rlgl
-	nm -D --defined-only sharedrl_test | grep -qw LoadRenderTexture         # and raylib
-	! nm -D --defined-only sharedrl_test | grep -qw main                    # and nothing of its own
-	$(CC) $(CFLAGS) -o sfx_test src/sfx_test.c -lraylib -lm
-	./sfx_test
-	$(CC) $(CFLAGS) -o sm64reloc_test embed/sm64/reloc_test.c
-	./sm64reloc_test
-	$(CC) $(CFLAGS) -o padmap_test src/padmap_test.c
-	./padmap_test
-	$(CC) $(CFLAGS) -o crtparams_test src/crtparams_test.c -lm
-	./crtparams_test
-	$(CC) $(CFLAGS) -o portset_test src/portset_test.c
-	./portset_test
-	$(CC) $(CFLAGS) -o version_test src/version_test.c
-	./version_test
-	$(CC) $(CFLAGS) -o version_scan_test src/version_scan_test.c
-	./version_scan_test
+	$(CC) $(CFLAGS) -pthread -o tests/sharedrl_test src/sharedrl_test.c $(RELEASE_LIBS)
+	./tests/sharedrl_test ./tests/sharedrl_testmod.so
+	nm -D --defined-only tests/sharedrl_test | grep -qw rlDrawRenderBatchActive   # exports rlgl
+	nm -D --defined-only tests/sharedrl_test | grep -qw LoadRenderTexture         # and raylib
+	! nm -D --defined-only tests/sharedrl_test | grep -qw main                    # and nothing of its own
+	$(CC) $(CFLAGS) -o tests/sfx_test src/sfx_test.c -lraylib -lm
+	./tests/sfx_test
+	$(CC) $(CFLAGS) -o tests/sm64reloc_test systems/n64/sm64/reloc_test.c
+	./tests/sm64reloc_test
+	$(CC) $(CFLAGS) -o tests/padmap_test src/padmap_test.c
+	./tests/padmap_test
+	$(CC) $(CFLAGS) -o tests/crtparams_test src/crtparams_test.c -lm
+	./tests/crtparams_test
+	$(CC) $(CFLAGS) -o tests/portset_test src/portset_test.c
+	./tests/portset_test
+	$(CC) $(CFLAGS) -o tests/version_test src/version_test.c
+	./tests/version_test
+	$(CC) $(CFLAGS) -o tests/version_scan_test src/version_scan_test.c
+	./tests/version_scan_test
 
 check: src/gamesel_test.c src/gamesel.h tools/game_install.sh src/sneslist_test.c src/sneslist.h src/syslist.h assets/data/snes-titles.txt assets/data/gamecube-titles.txt assets/data/megadrive-titles.txt src/hide_test.c src/hide.h src/fav_test.c src/fav.h src/covers_test.c src/covers.h src/coverreveal_test.c src/coverreveal.h
 check: src/romid_test.c src/romid.h src/catpick.h src/portget_test.c src/portget.h
@@ -225,7 +254,7 @@ test: check nso nso-norumble.so
 	DISPLAY=:1 setsid nohup ./nso >/dev/null 2>&1 </dev/null &
 
 clean:
-	rm -f nso nso.exe nso-norumble.so scrape_test romid_test update_test savestate_test repos_test portget_test lang_test launch_test input_test order_test gridlayout_test embed_test sfx_test sm64reloc_test sort_test catalog_test gamesel_test sneslist_test hide_test fav_test covers_test coverreveal_test status_test enteranim_test rewindanim_test hideanim_test padmap_test crtparams_test portset_test version_test version_scan_test sysstatus_test sharedrl_test sharedrl_testmod.so
+	rm -f nso nso.exe nso-norumble.so tests/scrape_test tests/romid_test tests/update_test tests/savestate_test tests/repos_test tests/portget_test tests/lang_test tests/launch_test tests/input_test tests/order_test tests/gridlayout_test tests/embed_test tests/sfx_test tests/sm64reloc_test tests/sort_test tests/catalog_test tests/gamesel_test tests/sneslist_test tests/hide_test tests/fav_test tests/covers_test tests/coverreveal_test tests/status_test tests/enteranim_test tests/rewindanim_test tests/hideanim_test tests/padmap_test tests/crtparams_test tests/portset_test tests/version_test tests/version_scan_test tests/sysstatus_test tests/sharedrl_test tests/sharedrl_testmod.so
 	rm -rf build-release dist/nso
 
 .PHONY: embed soh-nso windows test clean release

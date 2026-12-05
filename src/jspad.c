@@ -158,6 +158,21 @@ bool JsPad_FirstId(char *out, size_t n)
     return false;
 }
 
+int JsPad_ListIds(char ids[][40], int max)
+{
+    int n = 0;
+    for (int js = 0; js < 32 && n < max; js++) {
+        char path[64];
+        int fd;
+        snprintf(path, sizeof(path), "/dev/input/js%d", js);
+        fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) continue;
+        if (DevId(fd, js, ids[n], 40, NULL, NULL)) n++;
+        close(fd);
+    }
+    return n;
+}
+
 #else /* not Linux: no raw joystick */
 
 bool JsPad_Open(void) { return false; }
@@ -167,5 +182,6 @@ bool JsPad_AnyDown(void) { return false; }
 bool JsPad_Down(int kind, int idx) { (void)kind; (void)idx; return false; }
 bool JsPad_TakePress(int *kind, int *idx, char *devId, size_t n) { (void)kind; (void)idx; (void)devId; (void)n; return false; }
 bool JsPad_FirstId(char *out, size_t n) { (void)out; (void)n; return false; }
+int JsPad_ListIds(char ids[][40], int max) { (void)ids; (void)max; return 0; }
 
 #endif

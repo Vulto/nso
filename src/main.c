@@ -111,8 +111,8 @@ typedef struct {
 static System systems[] = {
     { &nes_platform,      nes_games,      &nes_game_count },
     { &snes_platform,     snes_games,     &snes_game_count },
-    /* N64 in a release build: PC ports only (the bundled Mednafen has no N64 core); the PC Ports
-     * tab builds Super Mario 64 from its official source (portget.h). */
+    /* N64: ROMs run in the bundled mupen64plus (NsoBundledMupen); the PC Ports tab builds Super
+     * Mario 64 from its official source (portget.h). */
     { &n64_platform,      n64_games,      &n64_game_count },
 #if !defined(NSO_RELEASE) || defined(NSO_SHOW_ALL_SYSTEMS)
     /* No GameCube core in the bundled Mednafen: the release build hides GameCube (all its code
@@ -610,9 +610,12 @@ static const char *NsoExeDir(void)
     return nsoExeDirBuf;
 }
 
+static int nsoMupenState;   /* 0 unknown, 1 present, -1 missing */
+
 static void NsoMednafenRecheck(void)
 {
     nsoMednafenState = 0;
+    nsoMupenState = 0;
 }
 
 static int NsoMednafenIsExe(const char *path)
@@ -661,6 +664,61 @@ static void NsoMednafenDir(char *dst, size_t n)
     else *slash = '\0';
 }
 
+/* N64 ROMs (GameEntry.mednafen "n64"): mupen64plus, third-party (mupen64plus-core / -ui-console /
+ * -audio-sdl / -input-sdl / -rsp-hle, github.com/mupen64plus, and the GLideN64 video plugin,
+ * github.com/gonetz/GLideN64; all GPL-2.0-or-later). Found like Mednafen: the release's
+ * mupen64plus/ folder next to this binary, then the in-tree dev builds beside it. No system
+ * fallback. Cached with Mednafen's state (NsoMednafenRecheck). Returns the front end. */
+static char nsoMupenPath[7][2400];
+static NsoMupenPaths nsoMupen;
+
+static const char *NsoBundledMupen(void)
+{
+    static const char *const rel[2][7] = {
+        { "mupen64plus/mupen64plus", "mupen64plus/libmupen64plus.so.2", "mupen64plus/data",
+          "mupen64plus/mupen64plus-video-GLideN64.so", "mupen64plus/mupen64plus-audio-sdl.so",
+          "mupen64plus/mupen64plus-input-sdl.so", "mupen64plus/mupen64plus-rsp-hle.so" },
+        { "mupen64plus-ui-console/projects/unix/mupen64plus", "mupen64plus-core/projects/unix/libmupen64plus.so.2",
+          "mupen64plus-core/data", "GLideN64/build/plugin/Release/mupen64plus-video-GLideN64.so",
+          "mupen64plus-audio-sdl/projects/unix/mupen64plus-audio-sdl.so",
+          "mupen64plus-input-sdl/projects/unix/mupen64plus-input-sdl.so",
+          "mupen64plus-rsp-hle/projects/unix/mupen64plus-rsp-hle.so" },
+    };
+    if (nsoMupenState == 1) return nsoMupenPath[0];
+    if (nsoMupenState == -1) return NULL;
+    for (int l = 0; l < 2; l++) {
+        bool ok = true;
+        for (int k = 0; k < 7 && ok; k++) {
+            snprintf(nsoMupenPath[k], sizeof(nsoMupenPath[k]), "%s/%s", NsoExeDir(), rel[l][k]);
+            ok = k == 2 ? DirectoryExists(nsoMupenPath[k]) : NsoMednafenIsExe(nsoMupenPath[k]);
+        }
+        if (ok) {
+            nsoMupen = (NsoMupenPaths){ nsoMupenPath[1], nsoMupenPath[2], nsoMupenPath[3],
+                                        nsoMupenPath[4], nsoMupenPath[5], nsoMupenPath[6] };
+            nsoMupenState = 1;
+            return nsoMupenPath[0];
+        }
+    }
+    nsoMupenState = -1;
+    return NULL;
+}
+
+static bool GameIsMupen(const GameEntry *game)
+{
+    return game && game->mednafen && strcmp(game->mednafen, "n64") == 0;
+}
+
+/* The emulator of a ROM game (GameEntry.mednafen): mupen64plus for N64, else Mednafen. */
+static const char *NsoBundledEmu(const GameEntry *game)
+{
+    return GameIsMupen(game) ? NsoBundledMupen() : NsoBundledMednafen();
+}
+
+static int NsoEmuMissingMsg(const GameEntry *game)
+{
+    return GameIsMupen(game) ? S_NO_MUPEN : S_NO_MEDNAFEN;
+}
+
 static void NsoEnsureConfigDir(void)
 {
     char dir[2112];
@@ -691,7 +749,7 @@ static bool GameBinaryPresent(const GameEntry *game) {
     char path[2304];
     if (!game) return false;
     if (game->mednafen && game->mednafen[0])
-        return NsoBundledMednafen() != NULL;
+        return NsoBundledEmu(game) != NULL;
     if (!game->dir || !game->dir[0] || !game->binary || !game->binary[0]) return false;
     snprintf(path, sizeof(path), "%s/%s/%s", GetBaseDirectory(), game->dir, game->binary);
     return FileExists(path);
@@ -2658,7 +2716,7 @@ static bool menuBarFontLoaded;
  * NSO_VERSION the download icon glows. Pressing it (only then) runs a
  * background script that downloads the release's linux tarball to a temp dir
  * inside the install dir, verifies it (sha256 when GitHub reports one, ELF
- * check, nso + mednafen present), swaps the files in by rename with rollback,
+ * check, nso + mednafen present), swaps the files (and the mupen64plus/ folder) in by rename with rollback,
  * and NSO re-execs itself. Offline or on any error nothing happens. Only the
  * release build (NSO_RELEASE) does this: a dev tree never overwrites itself.
  * NSO_UPDATE_API overrides the API URL (file:// mock for tests). ---- */
@@ -2685,7 +2743,7 @@ static const char *Update_Script =
     "url=$1; dest=$2; digest=$3\n"
     "tmp=$(mktemp -d \"$dest/.nso-update.XXXXXX\")\n"
     "done_list=\"\"\n"
-    "rollback() { for f in $done_list; do mv -f \"$tmp/bak.$f\" \"$dest/$f\" 2>/dev/null || true; done; }\n"
+    "rollback() { for f in $done_list; do [ -d \"$tmp/bak.$f\" ] && rm -rf \"$dest/$f\"; mv -f \"$tmp/bak.$f\" \"$dest/$f\" 2>/dev/null || true; done; }\n"
     "trap 'rm -rf \"$tmp\"' EXIT\n"
     "curl -fsSL --max-time 900 --retry 2 -A nso-updater -o \"$tmp/pkg.tar.gz\" \"$url\"\n"
     "if [ -n \"$digest\" ]; then echo \"$digest  $tmp/pkg.tar.gz\" | sha256sum -c - >/dev/null; fi\n"
@@ -2698,6 +2756,10 @@ static const char *Update_Script =
     "  [ \"$(head -c 4 \"$d/$f\" | tail -c 3)\" = ELF ]\n"
     "  chmod 755 \"$d/$f\"\n"
     "done\n"
+    "if [ -x \"$d/mupen64plus/mupen64plus\" ]; then\n"
+    "  if [ -e \"$dest/mupen64plus\" ]; then mv -f \"$dest/mupen64plus\" \"$tmp/bak.mupen64plus\"; fi\n"
+    "  if mv -f \"$d/mupen64plus\" \"$dest/mupen64plus\"; then done_list=\"$done_list mupen64plus\"; else rollback; exit 1; fi\n"
+    "fi\n"
     "for f in mednafen nso-norumble.so nso; do\n"
     "  [ -f \"$d/$f\" ] || continue\n"
     "  if [ -e \"$dest/$f\" ]; then ln \"$dest/$f\" \"$tmp/bak.$f\"; fi\n"
@@ -6671,7 +6733,7 @@ static const char *PortGet_Script =
     "  mv -f \"$f\" \"$dest/$file\"\n"
     "fi\n";
 
-/* A "build" port (SM64, Star Fox 64): its recipe (embed/<id>/nso-build.sh in stage, written from
+/* A "build" port (SM64, Star Fox 64): its recipe (systems/<system>/<id>/nso-build.sh in stage, written from
  * portsrc.h) names the tools it needs first (missing ones -> missing.txt, exit 21); then the official
  * source at its pin (sha256 checked) is built with NSO's module sources against the user's ROM (a
  * symlink, only read). Only the recipe's $outs stay in dest (the module last, so a half install is
@@ -6796,24 +6858,54 @@ static void PortGet_Start(const PortAsset *a)
 #endif
 }
 
-/* Ports used to sit in ports/<id>; they are in ports/<System>/<id> now (portget.h). At startup an
- * older install moves to its new folder (a rename: nothing to get ready again), unless that folder
- * already exists. */
+/* Older installs used ports/<System>/<id> or ports/<id>. Installed game files now live in
+ * systems/<system>/<id>, next to that game's files (portget.h). At startup, entries from an older
+ * ports folder move into that folder. A name already there is left alone. */
+static void PortGet_MoveEntries(const char *from, const char *to)
+{
+    if (!from || !to || strcmp(from, to) == 0 || !DirectoryExists(from)) return;
+    EnsureDirectoryTree(to);
+    FilePathList list = LoadDirectoryFiles(from);
+    for (unsigned int i = 0; i < list.count; i++) {
+        const char *name = GetFileName(list.paths[i]);
+        char dst[2400];
+        if (!name || !name[0] || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+        if (snprintf(dst, sizeof(dst), "%s/%s", to, name) >= (int)sizeof(dst)) continue;
+        if (FileExists(dst) || DirectoryExists(dst)) continue;
+        if (rename(list.paths[i], dst) != 0)
+            fprintf(stderr, "NSO: could not move %s to %s\n", list.paths[i], dst);
+    }
+    UnloadDirectoryFiles(list);
+    remove(from);
+}
+
 static void PortGet_MoveOld(void)
 {
     for (int i = 0; i < port_asset_count; i++) {
-        const char *id = strrchr(port_assets[i].dir, '/');
-        char oldRel[512], from[2112], to[2112], sys[2112];
-        if (!id || strncmp(port_assets[i].dir, "ports/", 6) != 0) continue;
-        snprintf(oldRel, sizeof(oldRel), "ports%s", id);
-        if (strcmp(oldRel, port_assets[i].dir) == 0) continue;
-        snprintf(from, sizeof(from), "%s", GetDataPath(oldRel));
-        snprintf(to, sizeof(to), "%s", GetDataPath(port_assets[i].dir));
-        if (!DirectoryExists(from) || DirectoryExists(to) || FileExists(to)) continue;
-        snprintf(sys, sizeof(sys), "%s", to);
-        char *slash = strrchr(sys, '/');
-        if (slash) { *slash = '\0'; EnsureDirectoryTree(sys); }
-        if (rename(from, to) != 0) fprintf(stderr, "NSO: could not move %s to %s\n", from, to);
+        const char *dir = port_assets[i].dir;
+        const char *sys;
+        const char *slash;
+        char systemUpper[32];
+        char oldSys[512], oldId[512], from[2112], to[2112];
+        size_t n;
+        if (!dir || strncmp(dir, "systems/", 8) != 0) continue;
+        sys = dir + 8;
+        slash = strchr(sys, '/');
+        if (!slash || slash == sys || !slash[1] || strchr(slash + 1, '/')) continue;
+        n = (size_t)(slash - sys);
+        if (n >= sizeof(systemUpper)) continue;
+        for (size_t k = 0; k < n; k++) {
+            char c = sys[k];
+            systemUpper[k] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+        }
+        systemUpper[n] = '\0';
+        snprintf(oldSys, sizeof(oldSys), "ports/%s/%s", systemUpper, slash + 1);
+        snprintf(oldId, sizeof(oldId), "ports/%s", slash + 1);
+        snprintf(to, sizeof(to), "%s", GetDataPath(dir));
+        snprintf(from, sizeof(from), "%s", GetDataPath(oldSys));
+        PortGet_MoveEntries(from, to);
+        snprintf(from, sizeof(from), "%s", GetDataPath(oldId));
+        PortGet_MoveEntries(from, to);
     }
 }
 
@@ -7825,8 +7917,8 @@ NsoProc LaunchGame(const GameEntry *game) {
         fprintf(stderr, "LaunchGame: game is display-only or invalid\n");
         return NsoProcNone();
     }
-    if (game->mednafen && game->mednafen[0] && !NsoBundledMednafen()) {
-        fprintf(stderr, "LaunchGame: bundled Mednafen is missing\n");
+    if (game->mednafen && game->mednafen[0] && !NsoBundledEmu(game)) {
+        fprintf(stderr, "LaunchGame: bundled %s is missing\n", GameIsMupen(game) ? "mupen64plus" : "Mednafen");
         return NsoProcNone();
     }
 
@@ -7890,30 +7982,69 @@ NsoProc LaunchGame(const GameEntry *game) {
     NsoSetEnv("NSO_CRTGEOM_PLAIN", NULL);
     char mednafenHome[1200] = { 0 }, mednafenStates[1240];
     char mednafenArgs[4608], mednafenRom[1200];
-    char *mednafenArgv[72];
+    char *mednafenArgv[96];
     char padArgs[3072], *padWords[2 * PAD_MAX_BTN];
     int padCount = 0;
     int mednafenArgc = 0;
-    if (game->mednafen && game->rom) {
+    if (game->mednafen && game->rom) {   /* the ROM (a patched copy for a patch version), for either emulator */
+        char romRel[1200];
+        const char *use = game->rom;
+        if (Rom_ResolveRel(game->rom, romRel, sizeof(romRel))) use = romRel;
+        use = Version_LaunchRom(currentSystem, game, use, romRel, sizeof(romRel));
+        snprintf(mednafenRom, sizeof(mednafenRom), "%s", GetDataPath(use));
+    }
+    if (GameIsMupen(game) && game->rom) {
+        /* mupen64plus keeps its config, cartridge saves and states under saves/n64/mupen64plus. */
+        char mupenHome[1100], mupenSub[1200];
+        snprintf(mupenHome, sizeof(mupenHome), "%s", GetDataPath("saves/n64/mupen64plus"));
+        snprintf(mupenSub, sizeof(mupenSub), "%s/save", mupenHome);
+        EnsureDirectoryTree(mupenSub);
+        snprintf(mupenSub, sizeof(mupenSub), "%s/states", mupenHome);
+        EnsureDirectoryTree(mupenSub);
+        /* the controller mapping of Settings > Controller (padmap.h), bound to the N64 pad connected now */
+        if (n64Pad.custom) {
+            PadSysMap livePad = n64Pad;
+            char ids[8][40];
+            int nIds = JsPad_ListIds(ids, 8);
+            for (int i = 0; i < nIds; i++) {
+                if (PadMap_IsN64PadId(ids[i])) {
+                    PadMap_BindLiveN64(&livePad, ids[i]);
+                    break;
+                }
+            }
+            padCount = PadMap_MupenWords(&livePad, padArgs, sizeof(padArgs), padWords, 2 * PAD_MAX_BTN);
+        }
+        mednafenArgc = NsoMupenArgv(&nsoMupen, mupenHome, mupenHome, mednafenRom, GetScreenWidth(), GetScreenHeight(),
+                                    mednafenArgs, sizeof(mednafenArgs), mednafenArgv,
+                                    (int)(sizeof(mednafenArgv) / sizeof(mednafenArgv[0])), padWords, padCount);
+        if (!mednafenArgc) {
+            fprintf(stderr, "LaunchGame: mupen64plus command line too long\n");
+            return NsoProcNone();
+        }
+    } else if (game->mednafen && game->rom) {
         /* Mednafen keeps its config and saves under saves/<module>/mednafen. */
         snprintf(mednafenHome, sizeof(mednafenHome), "%s", GetDataPath(TextFormat("saves/%s/mednafen", game->mednafen)));
         snprintf(mednafenStates, sizeof(mednafenStates), "%s/mcs", mednafenHome);
         EnsureDirectoryTree(mednafenStates);
-        {
-            char romRel[1200];
-            const char *use = game->rom;
-            if (Rom_ResolveRel(game->rom, romRel, sizeof(romRel))) use = romRel;
-            use = Version_LaunchRom(currentSystem, game, use, romRel, sizeof(romRel));
-            snprintf(mednafenRom, sizeof(mednafenRom), "%s", GetDataPath(use));
-        }
         /* "Show controls in game": the caption bar is drawn over the game (rewind.h): at its start and
          * while rewinding. The window is always full size. */
         bool showBar = sysSettings[currentSystem].showControls;
         /* NES / SNES: the controller mapping of Settings > Controller (padmap.h), when the player made one */
-        if (strcmp(game->mednafen, "nes") == 0)
-            padCount = PadMap_MednafenWordsSys(&PADSYS_NES, &nesPad, padArgs, sizeof(padArgs), padWords, 2 * PAD_MAX_BTN);
-        else if (strcmp(game->mednafen, "snes") == 0)
-            padCount = PadMap_MednafenWordsSys(&PADSYS_SNES, &snesPad, padArgs, sizeof(padArgs), padWords, 2 * PAD_MAX_BTN);
+        if (strcmp(game->mednafen, "nes") == 0 || strcmp(game->mednafen, "snes") == 0) {
+            /* Bind the N64 pad connected now. The saved joydev is only the layout
+             * the map was recorded in: bus (USB vs Bluetooth) and axis count differ. */
+            PadSysMap livePad = strcmp(game->mednafen, "nes") == 0 ? nesPad : snesPad;
+            char ids[8][40];
+            int nIds = JsPad_ListIds(ids, 8);
+            for (int i = 0; i < nIds; i++) {
+                if (PadMap_IsN64PadId(ids[i])) {
+                    PadMap_BindLiveN64(&livePad, ids[i]);
+                    break;
+                }
+            }
+            padCount = PadMap_MednafenWordsSys(strcmp(game->mednafen, "nes") == 0 ? &PADSYS_NES : &PADSYS_SNES,
+                                               &livePad, padArgs, sizeof(padArgs), padWords, 2 * PAD_MAX_BTN);
+        }
         /* CRT Geometry: Mednafen's own OpenGL path runs shaders/crtgeom.glsl ("nsocrt" shader of the patched
          * Mednafen). Its beam scanlines follow the Scanlines toggle (NSO_CRTGEOM_SCAN). */
         char crtShader[1200];
@@ -7988,7 +8119,7 @@ NsoProc LaunchGame(const GameEntry *game) {
 #endif
     /* argv: [nso --menu-launcher] binary [GameEntry.args...] */
     char argsBuf[512];
-    char *argv[64];
+    char *argv[128];   /* mupen64plus with a controller map: about 66 words */
     int argc = 0;
     snprintf(argsBuf, sizeof(argsBuf), "%s", game->args ? game->args : "");
     NsoProc proc;
@@ -8015,8 +8146,8 @@ NsoProc LaunchGame(const GameEntry *game) {
         }
     }
 #endif
-    if (game->mednafen && game->mednafen[0] && NsoBundledMednafen())
-        argv[argc++] = (char *)NsoBundledMednafen();
+    if (game->mednafen && game->mednafen[0] && NsoBundledEmu(game))
+        argv[argc++] = (char *)NsoBundledEmu(game);
     else
         argv[argc++] = (char *)game->binary;
     argc += NsoSplitWords(argsBuf, argv + argc, (int)(sizeof(argv) / sizeof(argv[0])) - argc - 1);
@@ -8024,9 +8155,13 @@ NsoProc LaunchGame(const GameEntry *game) {
         argv[argc++] = mednafenArgv[i];
     argv[argc] = NULL;
     {
-        char spawnDir[2048];
+        char spawnDir[2400];
         snprintf(spawnDir, sizeof(spawnDir), "%s", gameDir);
-        if (game->mednafen && game->mednafen[0])
+        if (GameIsMupen(game)) {
+            char *slash;
+            snprintf(spawnDir, sizeof(spawnDir), "%s", NsoBundledMupen());
+            if ((slash = strrchr(spawnDir, '/')) != NULL) *slash = '\0';
+        } else if (game->mednafen && game->mednafen[0])
             NsoMednafenDir(spawnDir, sizeof(spawnDir));
         proc = NsoSpawnArgv(spawnDir, argv);
     }
@@ -8092,6 +8227,7 @@ static bool StartEmbeddedGame(const GameEntry *game) {
     /* Rumble: NSO plays the module's motor (n64pad.h); AeroGauge drives its own pad. */
     N64Pad_SetEnabled(sysSettings[currentSystem].rumble);
     NsoSetEnv("AERO_RUMBLE", sysSettings[currentSystem].rumble ? "1" : "0");
+    Embed_SetRewindTap(SysIsN64(currentSystem));   /* N64 PC ports: a snapshot a second, tapped back (not one per frame) */
     bool ok = Embed_Start(module, romPath, game->stateDir ? GetDataPath(game->stateDir) : NULL, stateLoadPath);
     stateLoadPath[0] = '\0';
 #ifndef _WIN32
@@ -8106,6 +8242,7 @@ static bool StartEmbeddedGame(const GameEntry *game) {
         Rewind_SetLocalFps(Embed_Fps());   /* one thumbnail per second of the game (SM64: 30 frames) */
         rewindN64 = SysIsN64(currentSystem);
         Rewind_SetN64(rewindN64);
+        Rewind_SetTap(rewindN64);
     }
 #endif
     return ok;
@@ -8345,8 +8482,8 @@ static void GameEnter_StartGame(void)
         gameEnterFailed = true;
         currentState = MOSAIC;
         Embed_ExitOverlayDestroy();
-        if (launched->mednafen && launched->mednafen[0] && !NsoBundledMednafen())
-            LaunchMsg_Show(S_NO_MEDNAFEN);
+        if (launched->mednafen && launched->mednafen[0] && !NsoBundledEmu(launched))
+            LaunchMsg_Show(NsoEmuMissingMsg(launched));
     }
 }
 
@@ -9547,7 +9684,7 @@ int main(int argc, char **argv) {
     }
     NsoEnsureConfigDir();
     NsoEnsureShaderFile();
-    PortGet_MoveOld();   /* ports/<id> -> ports/<System>/<id> */
+    PortGet_MoveOld();   /* ports/<System>/<id> or ports/<id> -> systems/<system>/<id> */
     Mk64_CopyOldSaves();   /* saves/n64/mk64 -> saves/n64/spaghettikart (a copy) */
     /* CRT Geometry for the games NSO draws itself (embedded, rewind): built once here, so no hitch later */
     if (!CrtGeom_Load(GetDataPath("shaders/crtgeom.glsl"))) fprintf(stderr, "NSO: CRT Geometry shader unavailable\n");
@@ -9619,6 +9756,7 @@ int main(int argc, char **argv) {
                 int aGi = GetGlyphIndex(font, 0x1F150);
                 Font probe = LoadFontEx(nerdPath, 36, letterCps, 2);
                 if (probe.texture.id && probe.glyphCount >= 2 && aGi >= 0
+                    && font.recs != NULL && probe.recs != NULL
                     && font.recs[aGi].height > 1.0f && probe.recs[0].height > 1.0f) {
                     letterSize = (int)lroundf((float)font.baseSize
                         * font.recs[aGi].height / probe.recs[0].height);
@@ -9923,7 +10061,7 @@ int main(int argc, char **argv) {
         if (HideFlip_Active()) canNavigate = false;
         Pad_Update(dt);
 #ifndef _WIN32
-        PortGet_Poll();
+        if (currentState != EMBED) PortGet_Poll();   /* a finished port install relists its folder: not on a game's frames */
         if (Rewind_IsLocal()) {   /* an in-process game: its own history (embed.h) */
             if (!Embed_IsActive()) Rewind_End();
             else {
@@ -9941,7 +10079,7 @@ int main(int argc, char **argv) {
                     } else rewindJsT = 0.0f;
                 }
                 Rewind_Frame(dt, inGame, zl, pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
-                             pad && IsGamepadButtonDown(0, NSO_BTN_B));
+                             pad && IsGamepadButtonDown(0, NSO_BTN_A));
                 if (Rewind_MenuTap() && inGame) Embed_OpenMenu();
             }
         } else if (Rewind_Session()) {
@@ -9953,7 +10091,7 @@ int main(int argc, char **argv) {
                 bool pad = IsGamepadAvailable(0);
                 Rewind_Frame(dt, inGame, pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
                              pad && IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
-                             pad && IsGamepadButtonDown(0, NSO_BTN_B));
+                             pad && IsGamepadButtonDown(0, NSO_BTN_A));
                 if (Rewind_MenuTap() && inGame && NsoProcOk(gamePid)) kill(gamePid, SIGUSR1);
             }
         }
@@ -10106,7 +10244,7 @@ int main(int argc, char **argv) {
         Update_Poll();
         GameSel_Poll();
         Repo_Poll();
-        Repo_Watch();
+        if (!Live_Busy() && currentState != EMBED) Repo_Watch();   /* disk scan of every repo: not while a game plays */
         Details_Update(dt);
         Status_Update(dt);
         {   /* move-mode look: linear, picom default rates (see Details) */
@@ -10325,9 +10463,9 @@ int main(int argc, char **argv) {
                             } else if (ActiveGames()[GameIdx].mednafen
                                        && ActiveGames()[GameIdx].mednafen[0]) {
                                 NsoMednafenRecheck();
-                                if (!NsoBundledMednafen()) {
+                                if (!NsoBundledEmu(&ActiveGames()[GameIdx])) {
                                     Sfx_Play(SFX_CLICK);
-                                    LaunchMsg_Show(S_NO_MEDNAFEN);
+                                    LaunchMsg_Show(NsoEmuMissingMsg(&ActiveGames()[GameIdx]));
                                 }
                             }
                         }

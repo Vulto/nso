@@ -214,7 +214,7 @@ const RepoEntry nso_repos[] = {
       N64_HM_DEPS,
       "cmake -H. -Bbuild-cmake -GNinja -DCMAKE_BUILD_TYPE:STRING=Release && cmake --build build-cmake --target ExtractAssets GeneratePortO2R && cmake --build build-cmake" },
     { "n64", "SpaghettiKart", "https://github.com/HarbourMasters/SpaghettiKart.git",
-      "repos/n64/spaghettikart", "build-cmake/Spaghettify", "mk64.z64",
+      "repos/n64/spaghettikart-src", "build-cmake/Spaghettify", "mk64.z64",
       N64_HM_DEPS,
       "cmake -H. -Bbuild-cmake -GNinja -DCMAKE_BUILD_TYPE:STRING=Release && cmake --build build-cmake --target ExtractAssets && cmake --build build-cmake" },
     /* n64: static recompilations (retroreversing.com list). */

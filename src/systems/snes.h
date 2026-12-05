@@ -33,7 +33,7 @@ GameEntry snes_games[] = {
     {   /* snesrev smw (repos/snes/smw) inside NSO's window: `make embed` */
         .title = "Super Mario World",
         .boxartPath = "assets/images/systems/snes/smw.png",
-        .dir = "embed/smw",
+        .dir = "systems/snes/smw",
         .binary = "build/libsmwmod.so",
         .stateDir = "saves/snes/smw",
         .orient = SLOT_ORIENT_INHERIT,
@@ -105,7 +105,7 @@ GameEntry snes_games[] = {
     {
         .title = "Star Fox",
         .boxartPath = "assets/images/systems/snes/starfox.png",
-        .dir = "embed/starfox",
+        .dir = "systems/n64/starfox",
         .binary = "build/libstarfoxmod.so",
         .stateDir = "saves/snes/starfox",
         .orient = SLOT_ORIENT_INHERIT,

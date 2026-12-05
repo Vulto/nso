@@ -29,10 +29,10 @@ int main(void)
     const PortAsset *a = PortGet_ForRepoDir("repos/nes/smbvanilla");
     CHECK(a && strcmp(a->id, "smb") == 0);
     CHECK(PortGet_ForRepoDir("repos/nes/openmadoola") == NULL);
-    CHECK(PortGet_ForModule("ports/NES/smb", "libnsosmb.so") == a);
-    CHECK(PortGet_ForModule("embed/smb", "build/libsmbmod.so") == NULL);
+    CHECK(PortGet_ForModule("systems/nes/smb", "libnsosmb.so") == a);
+    CHECK(PortGet_ForModule("systems/nes/smb", "build/libsmbmod.so") == NULL);
     CHECK(a && strncmp(a->gameUrl, "https://codeberg.org/dannysp/SMB-Vanilla/releases/download/", 59) == 0 && strlen(a->gameSha256) == 64);
-    CHECK(PortGet_ForModule("embed/mm3", "build/libmm3mod.so") == NULL);
+    CHECK(PortGet_ForModule("systems/nes/mm3", "build/libmm3mod.so") == NULL);
     CHECK(PortGet_Url("https://github.com/Vulto/nso/releases/download/", "0.2.1", a, url, sizeof(url)));
     CHECK(strcmp(url, "https://github.com/Vulto/nso/releases/download/v0.2.1/nso-compat-smb-linux-x86_64.tar.gz") == 0);
     CHECK(a && !a->build);
@@ -40,7 +40,7 @@ int main(void)
     /* SM64: built here from sm64ex's own source at the pin, against the user's US .z64 */
     const PortAsset *m = PortGet_ForRepoDir("repos/n64/sm64ex");
     CHECK(m && strcmp(m->id, "sm64") == 0 && m->build == 1);
-    CHECK(PortGet_ForModule("ports/N64/sm64", "libsm64mod.so") == m);
+    CHECK(PortGet_ForModule("systems/n64/sm64", "libsm64mod.so") == m);
     CHECK(m && strcmp(m->gameUrl, "https://github.com/nso-dev/sm64ex/archive/refs/tags/nso-20261201.tar.gz") == 0);
     CHECK(m && strlen(m->gameSha256) == 64 && strcmp(m->gameBin, "libsm64game.so") == 0);
     CHECK(m && m->romSize == 8388608 && strcmp(m->romSha1, "9bef1128717f958171a4afac3ed78ee2bb4e86ce") == 0);
@@ -49,7 +49,7 @@ int main(void)
     /* Star Fox 64: built here from Starship's own source at the pin, against the user's US 1.0 or 1.1 .z64 */
     const PortAsset *sf = PortGet_ForRepoDir("repos/n64/starship-src");
     CHECK(sf && strcmp(sf->id, "starship") == 0 && sf->build == 1);
-    CHECK(PortGet_ForModule("ports/N64/starship", "libstarshipmod.so") == sf);
+    CHECK(PortGet_ForModule("systems/n64/starship", "libstarshipmod.so") == sf);
     CHECK(sf && strcmp(sf->gameUrl, "https://github.com/nso-dev/Starship/archive/refs/tags/nso-20261201.tar.gz") == 0);
     CHECK(sf && strlen(sf->gameSha256) == 64 && strcmp(sf->gameBin, "libsf64game.so") == 0);
     CHECK(sf && sf->romSize == 12582912 && strstr(sf->romSha1, "d8b1088520f7c5f81433292a9258c1184afa1457")
@@ -57,9 +57,9 @@ int main(void)
     CHECK(sf && sf->dataDir && strcmp(sf->dataDir, "saves/n64/starship") == 0);
 
     /* Mario Kart 64: built here from SpaghettiKart's own source at the pin, against the user's US .z64 */
-    const PortAsset *mk = PortGet_ForRepoDir("repos/n64/spaghettikart");
+    const PortAsset *mk = PortGet_ForRepoDir("repos/n64/spaghettikart-src");
     CHECK(mk && strcmp(mk->id, "spaghettikart") == 0 && mk->build == 1);
-    CHECK(PortGet_ForModule("ports/N64/spaghettikart", "libspaghettikartmod.so") == mk);
+    CHECK(PortGet_ForModule("systems/n64/spaghettikart", "libspaghettikartmod.so") == mk);
     CHECK(mk && strcmp(mk->gameUrl, "https://github.com/nso-dev/SpaghettiKart/archive/refs/tags/nso-mk64-m2c.tar.gz") == 0);
     CHECK(mk && strlen(mk->gameSha256) == 64 && strcmp(mk->gameBin, "libmk64game.so") == 0);
     CHECK(mk && mk->romSize == 12582912 && strcmp(mk->romSha1, "579c48e211ae952530ffc8738709f078d5dd215e") == 0);

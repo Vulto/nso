@@ -73,7 +73,7 @@ int main(void)
     int counts[ST_COUNT] = { 0 }, total;
     check_sys("NES", nes_games, nes_game_count, (int[ST_COUNT]){ 5, 3, 50, 1728 }, counts);
     check_sys("SNES", snes_games, snes_game_count, (int[ST_COUNT]){ 8, 3, 50, 0 }, counts);
-    check_sys("Nintendo 64", n64_games, n64_game_count, (int[ST_COUNT]){ 41, 10, 0, 190 }, counts);
+    check_sys("Nintendo 64", n64_games, n64_game_count, (int[ST_COUNT]){ 7, 12, 0, 222 }, counts);
     check_sys("GameCube", gamecube_games, gamecube_game_count, (int[ST_COUNT]){ 0, 4, 0, 0 }, counts);
     check_sys("Mega Drive", megadrive_games, megadrive_game_count, (int[ST_COUNT]){ 0, 0, 447, 0 }, counts);
     total = nes_game_count + snes_game_count + n64_game_count + gamecube_game_count + megadrive_game_count;
@@ -93,8 +93,8 @@ int main(void)
     type_of(nes_games, nes_game_count, "Contra", ST_EMULATED);
     type_of(nes_games, nes_game_count, "Top Gun", ST_EMULATED);
     type_of(n64_games, n64_game_count, "Super Mario 64", ST_NATIVE);
-    type_of(n64_games, n64_game_count, "Zelda Ocarina of Time", ST_NATIVE);
-    type_of(n64_games, n64_game_count, "Blast Corps", ST_RECOMP);
+    type_of(n64_games, n64_game_count, "Legend of Zelda: Ocarina of Time", ST_NATIVE);
+    type_of(n64_games, n64_game_count, "Mario Party 3", ST_RECOMP);
     type_of(n64_games, n64_game_count, "AeroGauge", ST_RECOMP);
     type_of(n64_games, n64_game_count, "Banjo Kazooie", ST_NATIVE);
     type_of(n64_games, n64_game_count, "Killer Instinct Gold", ST_NONE);

@@ -10,6 +10,7 @@
 #include <linux/input.h>
 #include <math.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -23,6 +24,8 @@ static struct {
     int effect;             /* uploaded effect id, -1 = none */
     unsigned magnitude;     /* of the uploaded effect */
     double lastPlay, nextScan;
+    struct timespec devTime;   /* /dev/input's mtime at the last scan */
+    double settleUntil;
     bool playing;
     char guids[N64PAD_MAX][33];
     int guidCount;
@@ -91,6 +94,16 @@ void N64Pad_Poll(void)
     double now = Now();
     if (now < pad.nextScan) return;
     pad.nextScan = now + 1.0;
+    /* The sysfs scan below costs milliseconds on the game's thread (a hitch every second in game);
+     * it runs only when /dev/input changed (a pad plugged or unplugged), seen with one stat, and for
+     * a few seconds after (udev sets a new node's permissions a moment later). */
+    struct stat st;
+    if (stat("/dev/input", &st) == 0) {
+        if (st.st_mtim.tv_sec != pad.devTime.tv_sec || st.st_mtim.tv_nsec != pad.devTime.tv_nsec) {
+            pad.devTime = st.st_mtim;
+            pad.settleUntil = now + 3.0;
+        } else if (now > pad.settleUntil) return;
+    }
     DIR *d = opendir("/sys/class/input");
     if (!d) return;
     char best[300] = { 0 };

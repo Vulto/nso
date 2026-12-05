@@ -22,19 +22,19 @@ PlatformEntry n64_platform = {
 };
 
 GameEntry n64_games[] = {
-    {   /* sm64ex inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/sm64 install` */
+    {   /* sm64ex inside NSO's window: built by the PC Ports tab (portget.h), or `make -C systems/n64/sm64 install` */
         .title = "Super Mario 64",
         .boxartPath = "assets/images/systems/n64/sm64.png",
-        .dir = "ports/N64/sm64",
+        .dir = "systems/n64/sm64",
         .binary = "libsm64mod.so",
         .stateDir = "saves/n64/sm64",
         .orient = SLOT_ORIENT_INHERIT,
         .embedRomKey = "n64.sm64_dir",   /* EEPROM save + sm64config.txt; ROM for the build */
     },
     {
-        .title = "Zelda Ocarina of Time",
+        .title = "Legend of Zelda: Ocarina of Time",
         .boxartPath = "assets/images/systems/n64/oot.png",
-        .dir = "repos/n64/soh-src",
+        .dir = "systems/n64/soh",
         .binary = "./build-cmake/soh/soh.elf",
         .stateDir = "saves/n64/oot",
         .externalMenu = true,
@@ -43,9 +43,9 @@ GameEntry n64_games[] = {
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
-        .title = "Majora's Mask",
+        .title = "Legend of Zelda: Majora's Mask",
         .boxartPath = "assets/images/systems/n64/mm.png",
-        .dir = "repos/n64/2s2h-src/build-cmake/mm",
+        .dir = "systems/n64/2s2h",
         .binary = "lib2shipmod.so",
         .stateDir = "saves/n64/mm",
         .orient = SLOT_ORIENT_INHERIT,
@@ -54,7 +54,7 @@ GameEntry n64_games[] = {
     {
         .title = "Perfect Dark",
         .boxartPath = "assets/images/systems/n64/pd.png",
-        .dir = "repos/n64/perfect_dark-src",
+        .dir = "systems/n64/perfect_dark",
         .binary = "build/pd.x86_64",
         .stateDir = "saves/n64/perfect-dark",
         .externalMenu = true,
@@ -65,7 +65,7 @@ GameEntry n64_games[] = {
     {
         .title = "Super Smash Bros",
         .boxartPath = "assets/images/systems/n64/ssb64.png",
-        .dir = "repos/n64/BattleShip/build-us",
+        .dir = "systems/n64/battleship",
         .binary = "./BattleShip",
         .stateDir = "saves/n64/BattleShip",
         .orient = SLOT_ORIENT_INHERIT,
@@ -73,16 +73,16 @@ GameEntry n64_games[] = {
     {
         .title = "Star Fox 64",
         .boxartPath = "assets/images/systems/n64/starfox.png",
-        .dir = "ports/N64/starship",   /* Starship inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/starship install` */
+        .dir = "systems/n64/starship",   /* Starship inside NSO's window: built by the PC Ports tab (portget.h), or `make -C systems/n64/starship install` */
         .binary = "libstarshipmod.so",
         .stateDir = "saves/n64/starship",
         .orient = SLOT_ORIENT_INHERIT,
-        .embedRomKey = "n64.starship_dir",   /* config and saves (sf64.o2r / starship.o2r here win over ports/N64/starship's) */
+        .embedRomKey = "n64.starship_dir",   /* config and saves (sf64.o2r / starship.o2r here win over systems/n64/starship's) */
     },
     {
-        .title = "1080 Snowboarding (Japan, USA) (En,Ja)",
+        .title = "N64 1080 Snowboarding",
         .boxartPath = "assets/images/systems/n64/1080.png",
-        .dir = "repos/n64/1080-recomp/build/pc",
+        .dir = "systems/n64/1080-recomp",
         .binary = "./1080SnowboardingRecompiled",
         .appDir = "saves/n64/1080-recomp",   /* config, saves and the stored ROM */
         .env = "GAME_AUTOSTART=1",   /* starts the stored ROM, no launcher */
@@ -91,7 +91,7 @@ GameEntry n64_games[] = {
     {
         .title = "Banjo Kazooie",
         .boxartPath = "assets/images/systems/n64/bk.png",
-        .dir = "repos/n64/Lighthouse/build-cmake",
+        .dir = "systems/n64/lighthouse",
         .binary = "./Lighthouse",
         .appDir = "saves/n64/bk",   /* config, saves and bk.o2r */
         .env = "SHIP_HOME=@saves/n64/bk",   /* libultraship app dir */
@@ -101,23 +101,18 @@ GameEntry n64_games[] = {
     {
         .title = "Banjo-Tooie",
         .boxartPath = "assets/images/systems/n64/Banjo-Tooie.png",
-        .dir = "repos/n64/bt-recomp",
-        .binary = "./build-cmake/BanjoTooieRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Dr. Mario 64",
         .boxartPath = "assets/images/systems/n64/Dr._Mario_64_NSO.png",
-        .dir = "repos/n64/drmario64-recomp",
-        .binary = "build-cmake/drmario64_recomp",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "GoldenEye 007",
         .boxartPath = "assets/images/systems/n64/GoldenEye_007_NSO.png",
-        .dir = "repos/n64/ProjectMidas-v1.0.2b-linux",
-        .binary = "./ProjectMidas",   /* release build, 32-bit; boots straight into the game */
-        .env = "GE_ROM=@saves/n64/goldeneye/GoldenEye_007_USA.z64",   /* the stock (U) cart, 12 MB z64 */
+        .dir = "systems/n64/midas",
+        .binary = "./ProjectMidas",   /* release build, 32-bit; boots straight into the game; midas.ini [data] rom= ../../../roms/N64/GoldenEye007 (the stock (U) cart) */
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -130,15 +125,15 @@ GameEntry n64_games[] = {
     {
         .title = "Mario Kart 64",
         .boxartPath = "assets/images/systems/n64/Mario_Kart_64_NSO.png",
-        .dir = "ports/N64/spaghettikart",   /* SpaghettiKart inside NSO's window: built by the PC Ports tab (portget.h), or `make -C embed/spaghettikart install` */
+        .dir = "systems/n64/spaghettikart",   /* SpaghettiKart inside NSO's window: built by the PC Ports tab (portget.h), or `make -C systems/n64/spaghettikart install` */
         .binary = "libspaghettikartmod.so",
         .orient = SLOT_ORIENT_INHERIT,
-        .embedRomKey = "n64.spaghettikart_dir",   /* config and saves (mk64.o2r / spaghetti.o2r here win over ports/N64/spaghettikart's); rewind and fast forward, no suspend points */
+        .embedRomKey = "n64.spaghettikart_dir",   /* config and saves (mk64.o2r / spaghetti.o2r here win over systems/n64/spaghettikart's); rewind and fast forward, no suspend points */
     },
     {
         .title = "Mario Party 3",
         .boxartPath = "assets/images/systems/n64/Mario_Party_3_NSO.png",
-        .dir = "repos/n64/mp3-recomp",
+        .dir = "systems/n64/mp3-recomp",
         .binary = "build/MarioParty3Recompiled",
         .appDir = "saves/n64/mp3-recomp",   /* config, saves and the stored ROM */
         .args = "--boot",   /* starts the stored ROM, no launcher */
@@ -153,15 +148,13 @@ GameEntry n64_games[] = {
     {
         .title = "Paper Mario",
         .boxartPath = "assets/images/systems/n64/Paper_Mario_NSO.png",
-        .dir = "repos/n64/paperboat/build/ninja-debug",
+        .dir = "systems/n64/paperboat",
         .binary = "./Paperboat",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Pilotwings 64",
         .boxartPath = "assets/images/systems/n64/Pilotwings_N64_NSO.png",
-        .dir = "repos/n64/pw64-recomp",
-        .binary = "build-linux/Pilotwings64Recomp",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -196,48 +189,35 @@ GameEntry n64_games[] = {
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
-        .title = "Wave Race 64 - Kawasaki Jet Ski",
+        .title = "Wave Race 64",
         .boxartPath = "assets/images/systems/n64/Wave_Race_64_NSO.png",
-        .dir = "repos/n64/waverace64-recomp",
-        .binary = "build-linux/WaveRace64Recomp",
+        .dir = "systems/n64/waverace64-recomp",
+        .binary = "./WaveRace64Recomp",   /* pick the dump in its launcher on first run */
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Extreme-G",
         .boxartPath = "assets/images/systems/n64/extremeg.png",
-        .dir = "repos/n64/extremeg-recomp",
-        .binary = "build-cmake/ExtremeGRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Space Station Silicon Valley",
         .boxartPath = "assets/images/systems/n64/sssv.png",
-        .dir = "repos/n64/sssv-recomp",
-        .binary = "build-cmake/SSSVRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Yoshi's Story",
         .boxartPath = "assets/images/systems/n64/yoshisstory.png",
-        .dir = "repos/n64/yoshisstory-recomp",
-        .binary = "build/DinoTale",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Conker's Bad Fur Day",
         .boxartPath = "assets/images/systems/n64/conker.png",
-        .dir = "repos/n64/conker-recomp",
-        .binary = "host/build/ConkerRecomp",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Blast Corps",
         .boxartPath = "assets/images/systems/n64/blastcorps.png",
-        .dir = "repos/n64/blastcorps-recomp",          /* assets/ are read from the cwd */
-        .binary = "build-cmake/BlastCorpsRecompiled",
-        .startKeys = "Return",   /* the launcher has no autostart: Start Game */
-        .appDir = "saves/n64/blastcorps-recomp",       /* bc.n64.us.z64 (Select games) */
-        .stateDir = "saves/n64/blastcorps",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -248,7 +228,7 @@ GameEntry n64_games[] = {
     {
         .title = "AeroGauge",
         .boxartPath = "assets/images/systems/n64/aerogauge.png",
-        .dir = "repos/n64/aerogauge-recomp/build",
+        .dir = "systems/n64/aerogauge",
         .binary = "libaerogaugemod.so",
         .embedRomKey = "n64.aerogauge_rom",
         .stateDir = "saves/n64/aerogauge",
@@ -277,10 +257,6 @@ GameEntry n64_games[] = {
     {
         .title = "Bomberman 64: The Second Attack!",
         .boxartPath = "assets/images/systems/n64/bomberman64thesecondattack.png",
-        .dir = "repos/n64/bm64sa-recomp/build-cmake",
-        .binary = "./BM64U2Recompiled",
-        .appDir = "saves/n64/bm64sa-recomp",   /* config, saves and the stored ROM */
-        .args = "--boot",   /* starts the stored ROM, no launcher click */
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -380,15 +356,13 @@ GameEntry n64_games[] = {
     {
         .title = "Diddy Kong Racing",
         .boxartPath = "assets/images/systems/n64/diddykongracing.png",
+        .dir = "systems/n64/ddr64",
+        .binary = "./Golden-Balloon-1.0.3-linux-x86_64.AppImage",   /* Golden Balloon (DKR PC port) */
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Donald Duck: Goin' Quackers",
         .boxartPath = "assets/images/systems/n64/donaldduckgoinquackers.png",
-        .dir = "repos/n64/donaldduck-recomp",
-        .binary = "build/GoinQuackersRecompiled",
-        .appDir = "saves/n64/donaldduck-recomp",   /* config, saves and the stored ROM */
-        .args = "--boot",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -444,7 +418,7 @@ GameEntry n64_games[] = {
     {
         .title = "GT 64: Championship Edition",
         .boxartPath = "assets/images/systems/n64/gt64championshipedition.png",
-        .dir = "repos/n64/gt64-recomp",
+        .dir = "systems/n64/gt64-recomp",
         .binary = "build/app/GT64Recompiled",
         .appDir = "saves/n64/gt64-recomp",   /* config, saves and the stored ROM */
         .orient = SLOT_ORIENT_INHERIT,
@@ -658,7 +632,7 @@ GameEntry n64_games[] = {
     {
         .title = "Road Rash 64",
         .boxartPath = "assets/images/systems/n64/roadrash64.png",
-        .dir = "repos/n64/roadrash-recomp/native/build/bin",
+        .dir = "systems/n64/roadrash-recomp",
         .binary = "./RoadRash64Recompiled",
         .appDir = "saves/n64/roadrash-recomp",   /* config, saves and the stored ROM */
         .args = "--skip-launcher",
@@ -692,7 +666,7 @@ GameEntry n64_games[] = {
     {
         .title = "Rush 2: Extreme Racing USA",
         .boxartPath = "assets/images/systems/n64/rush2extremeracingusa.png",
-        .dir = "repos/n64/rush2-recomp/build",
+        .dir = "systems/n64/rush2-recomp",
         .binary = "./Rush2Recompiled",
         .appDir = "saves/n64/rush2-recomp",   /* config, saves and the stored ROM */
         .orient = SLOT_ORIENT_INHERIT,
@@ -700,10 +674,6 @@ GameEntry n64_games[] = {
     {
         .title = "San Francisco Rush 2049",
         .boxartPath = "assets/images/systems/n64/sanfranciscorush2049.png",
-        .dir = "repos/n64/rush2049-recomp",
-        .binary = "build/Rush2049Recompiled",
-        .appDir = "saves/n64/rush2049-recomp",   /* config, saves and the stored ROM */
-        .args = "--boot",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -815,43 +785,31 @@ GameEntry n64_games[] = {
     },    {
         .title = "Harvest Moon 64",
         .boxartPath = "assets/images/systems/n64/hm64.png",
-        .dir = "repos/n64/hm64-recomp",
-        .binary = "build-cmake/HarvestMoon64Recompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Chameleon Twist",
         .boxartPath = "assets/images/systems/n64/ct1.png",
-        .dir = "repos/n64/ct1-recomp",
-        .binary = "build-cmake/ChameleonTwistJPRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Mystical Ninja Starring Goemon",
         .boxartPath = "assets/images/systems/n64/goemon64.png",
-        .dir = "repos/n64/goemon64-recomp",
-        .binary = "build-cmake/Goemon64Recompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Quest 64",
         .boxartPath = "assets/images/systems/n64/quest64.png",
-        .dir = "repos/n64/quest64-recomp",
-        .binary = "build-cmake/Quest64Recompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Snowboard Kids",
         .boxartPath = "assets/images/systems/n64/sk1.png",
-        .dir = "repos/n64/sk1-recomp",
-        .binary = "build-cmake/SnowboardKidsRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Snowboard Kids 2",
         .boxartPath = "assets/images/systems/n64/sk2.png",
-        .dir = "repos/n64/sk2-recomp",
-        .binary = "build-cmake/SnowboardKids2Recompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -924,57 +882,41 @@ GameEntry n64_games[] = {
     {
         .title = "Bomberman 64",
         .boxartPath = "assets/images/systems/n64/bm64.png",
-        .dir = "repos/n64/bm64-recomp",
-        .binary = "build-cmake/BM64Recompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Bomberman Hero",
         .boxartPath = "assets/images/systems/n64/bmhero.png",
-        .dir = "repos/n64/bmhero-recomp",
-        .binary = "build-cmake/BMHeroRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Donkey Kong 64",
         .boxartPath = "assets/images/systems/n64/dk64.png",
-        .dir = "repos/n64/dk64-recomp",
-        .binary = "build-cmake/DK64Recompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Mega Man 64",
         .boxartPath = "assets/images/systems/n64/mm64.png",
-        .dir = "repos/n64/mm64-recomp",
-        .binary = "build-cmake/MegaMan64Recompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Tsumi to Batsu - Hoshi no Keishousha",
         .boxartPath = "assets/images/systems/n64/snp.png",
-        .dir = "repos/n64/snp-recomp",
-        .binary = "build/SnPRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "BattleTanx: Global Assault",
         .boxartPath = "assets/images/systems/n64/btga.png",
-        .dir = "repos/n64/btga-recomp",
-        .binary = "build/BattleTanxGARecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Battlezone: Rise of the Black Dogs",
         .boxartPath = "assets/images/systems/n64/bz.png",
-        .dir = "repos/n64/bz-recomp",
-        .binary = "build/BattlezoneRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Turok: Rage Wars",
         .boxartPath = "assets/images/systems/n64/turokrw.png",
-        .dir = "repos/n64/turokrw-recomp",
-        .binary = "build/PaxDino",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -990,19 +932,11 @@ GameEntry n64_games[] = {
     {
         .title = "Turok 2: Seeds of Evil",
         .boxartPath = "assets/images/systems/n64/turok2seedsofevil.png",
-        .dir = "repos/n64/turok2-recomp",
-        .binary = "build/Turok2Recompiled",
-        .appDir = "saves/n64/turok2-recomp",   /* config, saves and the stored ROM */
-        .args = "--boot",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Turok 3: Shadow of Oblivion",
         .boxartPath = "assets/images/systems/n64/turok3shadowofoblivion.png",
-        .dir = "repos/n64/turok3-recomp",
-        .binary = "build/Turok3Recompiled",
-        .appDir = "saves/n64/turok3-recomp",   /* config, saves and the stored ROM */
-        .args = "--boot",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -1032,18 +966,11 @@ GameEntry n64_games[] = {
     {
         .title = "BattleTanx",
         .boxartPath = "assets/images/systems/n64/battletanx.png",
-        .dir = "repos/n64/battletanx-recomp",
-        .binary = "build/BattleTanxRecompiled",
-        .appDir = "saves/n64/battletanx-recomp",   /* config, saves and the stored ROM */
-        .startKeys = "Return",   /* the launcher has no autostart: Start Game */
-        .stateDir = "saves/n64/battletanx",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Body Harvest",
         .boxartPath = "assets/images/systems/n64/bodyharvest.png",
-        .dir = "repos/n64/bodyharvest-recomp",
-        .binary = "build-linux/body-harvest-recomp",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -1139,10 +1066,6 @@ GameEntry n64_games[] = {
     {
         .title = "Rayman 2: The Great Escape",
         .boxartPath = "assets/images/systems/n64/rayman2thegreatescape.png",
-        .dir = "repos/n64/rayman2-recomp",
-        .binary = "build/Rayman2Recompiled",
-        .appDir = "saves/n64/rayman2-recomp",   /* config, saves and the stored ROM */
-        .args = "--boot",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -1157,15 +1080,11 @@ GameEntry n64_games[] = {
     },    {
         .title = "Hybrid Heaven",
         .boxartPath = "assets/images/systems/n64/hybridheaven.png",
-        .dir = "repos/n64/hybridheaven-recomp",
-        .binary = "build-linux/hybrid-heaven-recomp",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "Jet Force Gemini",
         .boxartPath = "assets/images/systems/n64/jfg.png",
-        .dir = "repos/n64/jfg-recomp",
-        .binary = "bin/JetForceGeminiRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -1221,15 +1140,13 @@ GameEntry n64_games[] = {
     {
         .title = "Duke Nukem: Zero Hour",
         .boxartPath = "assets/images/systems/n64/Duke_Nukem_Zero_Hour.png",
-        .dir = "repos/n64/dnzh-recomp",
-        .binary = "build-cmake/DNZHRecompiled",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
         .title = "F-Zero X",
         .boxartPath = "assets/images/systems/n64/F_Zero_X_NSO.png",
-        .dir = NULL,
-        .binary = NULL,
+        .dir = "systems/n64/gdiffuser",
+        .binary = "./G-Diffuser",
         .orient = SLOT_ORIENT_INHERIT,
     },
     {
@@ -1265,9 +1182,6 @@ GameEntry n64_games[] = {
     {
         .title = "Automobili Lamborghini",
         .boxartPath = "assets/images/systems/n64/automobililamborghini.png",
-        .dir = "repos/n64/lambo-recomp",
-        .binary = "build/lamborghini_modern",
-        .env = "XDG_CONFIG_HOME=@saves/n64/lambo-recomp XDG_STATE_HOME=@saves/n64/lambo-recomp",   /* starts the race by itself */
         .orient = SLOT_ORIENT_INHERIT,
     },
     {

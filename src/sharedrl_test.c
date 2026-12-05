@@ -1,4 +1,4 @@
-/* sharedrl_test.c - "Shared raylib" (embed/nsomod.h): a host linked as nso is (raylib whole, its API
+/* sharedrl_test.c - "Shared raylib" (systems/nsomod.h): a host linked as nso is (raylib whole, its API
  * exported with tools/raylib-dynlist.sh) loads a module built without raylib; the module's raylib
  * and rlgl calls must land in the host's copy. Also checks Embed_RaylibVersionOk on the module. */
 #include "embed.h"
@@ -12,7 +12,7 @@ static int fails = 0;
 
 int main(int argc, char **argv)
 {
-    const char *path = argc > 1 ? argv[1] : "./sharedrl_testmod.so";
+    const char *path = argc > 1 ? argv[1] : "./tests/sharedrl_testmod.so";
     void *so = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     CHECK(so != NULL);
     if (!so) { fprintf(stderr, "sharedrl_test: %s\n", dlerror()); return 1; }

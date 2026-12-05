@@ -57,10 +57,10 @@ static void setf(const char *name, float val)
 
 int main(void)
 {
-    const PortsetTable *t = Portset_TableForPath("ports/N64/starship");
+    const PortsetTable *t = Portset_TableForPath("systems/n64/starship");
     CHECK(t && strcmp(t->id, "starship") == 0);
     CHECK(t->title == S_EMB_PORTSET);
-    CHECK(!Portset_TableForPath("ports/N64/sm64"));
+    CHECK(!Portset_TableForPath("systems/n64/sm64"));
     CHECK(!Portset_TableForPath(NULL));
 
     /* Starship's table: every row is well formed. */
@@ -207,7 +207,7 @@ int main(void)
     /* SpaghettiKart: picked by its save folder, its own title; the same groups but Restoration. */
     const PortsetTable *k = Portset_TableForPath("saves/n64/spaghettikart");
     CHECK(k && strcmp(k->id, "spaghettikart") == 0 && k->title == S_EMB_PORTSET_SK);
-    CHECK(Portset_TableForPath("ports/N64/spaghettikart") == k);
+    CHECK(Portset_TableForPath("systems/n64/spaghettikart") == k);
     CHECK(strcmp(nso_strings[LANG_EN][k->title], "SpaghettiKart settings") == 0);
     int kgroups = 0, kresets = 0, krestarts = 0, kfps = -1, kcc = -1, kccval = -1, kfar = -1, kcull = -1;
     for (int i = 0; i < k->nitems; i++) {
@@ -259,7 +259,7 @@ int main(void)
     /* The port's widescreen switch (PortsetTable.wideCvar) follows the aspect setting and the window. */
     {
         const PortsetTable *sk = Portset_TableForPath("saves/n64/spaghettikart");
-        const PortsetTable *ss = Portset_TableForPath("ports/N64/starship");
+        const PortsetTable *ss = Portset_TableForPath("systems/n64/starship");
         CHECK(sk && sk->wideCvar && strcmp(sk->wideCvar, "gNsoWidescreen") == 0);
         CHECK(ss && ss->wideCvar == NULL);
         Portset_SetWindow(1920, 1080);
@@ -314,7 +314,7 @@ int main(void)
     /* Show game FPS: only when the running module exports nsomod_game_fps; off by default; saved as a CVar. */
     {
         const PortsetTable *sk = Portset_TableForPath("saves/n64/spaghettikart");
-        const PortsetTable *ss = Portset_TableForPath("ports/N64/starship");
+        const PortsetTable *ss = Portset_TableForPath("systems/n64/starship");
         int ski = -1, ssi = -1;
         for (int i = 0; i < sk->nitems; i++)
             if (sk->items[i].cvar && strcmp(sk->items[i].cvar, PORTSET_CVAR_GAME_FPS) == 0) ski = i;

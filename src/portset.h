@@ -51,7 +51,7 @@ typedef struct PortsetItem {
 } PortsetItem;
 
 typedef struct PortsetTable {
-    const char *id;         /* folder name under ports/<System>/ */
+    const char *id;         /* folder name under systems/<system>/ */
     int title;              /* StrId, e.g. "Starship settings" */
     const PortsetItem *items;
     int nitems;

@@ -1,10 +1,40 @@
 # Downloaded / built game trees and user ROMs
 repos/
-# PC ports NSO downloads (official releases + NSO's compatibility module; src/portget.h)
-/ports/
+roms/
+# Installed PC port files, next to that game in systems/<system>/<game>/
+systems/*/*/*.so
+systems/*/*/*.o2r
+systems/*/*/*.sav
+systems/*/*/*.cfg.json
+systems/*/*/imgui.ini
+# Dev links from systems/n64/<port> to that port's build in repos/n64 (the release copies the runtime there)
+/systems/n64/soh
+/systems/n64/2s2h
+/systems/n64/perfect_dark
+/systems/n64/battleship
+/systems/n64/1080-recomp
+/systems/n64/lighthouse
+/systems/n64/midas
+/systems/n64/mp3-recomp
+/systems/n64/paperboat
+/systems/n64/gt64-recomp
+/systems/n64/roadrash-recomp
+/systems/n64/rush2-recomp
+/systems/n64/gdiffuser
+/systems/n64/ddr64
+/systems/n64/waverace64-recomp
+/systems/nes/smb/run/
+/systems/nes/smb/smb-vanilla-linux-x64_0.1.0/
 
 # Mednafen source tree (own git repository; NES/SNES run through it)
 /mednafen/
+# mupen64plus trees (own git repositories; N64 ROMs run through them, `make mupen64plus`)
+/mupen64plus-core/
+/mupen64plus-ui-console/
+/mupen64plus-audio-sdl/
+/mupen64plus-input-sdl/
+/mupen64plus-rsp-hle/
+/GLideN64/
 
 # Local runtime state
 saves/
@@ -30,6 +60,8 @@ screenshot*.png
 /nso-norumble.so
 /sharedrl_testmod.so
 /*_test
+/tests/*_test
+/tests/*.so
 
 # Windows build output
 build-win/
@@ -65,9 +97,9 @@ assets/fonts/*
 !assets/fonts/SymbolsNerdFont-Regular.ttf
 !assets/fonts/LICENSE-NerdFonts.txt
 
-# In-process modules (embed/<game>/Makefile output)
-embed/*/build/
-embed/*/build-rlgl/
+# In-process modules (systems/<system>/<game>/Makefile output)
+systems/*/*/build/
+systems/*/*/build-rlgl/
 
 # Release artifacts
 /dist/

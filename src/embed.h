@@ -1,7 +1,7 @@
 /* embed.h - games that run inside NSO's window instead of as a child process.
  *
  * A GameEntry with embedRomKey set names an in-process module (dir/binary,
- * e.g. embed/smw/build/libsmwmod.so; API in embed/nsomod.h). NSO dlopen()s
+ * e.g. systems/snes/smw/build/libsmwmod.so; API in systems/nsomod.h). NSO dlopen()s
  * it, calls one game frame per console frame from its own loop, uploads the
  * RGB framebuffer (NES 256x240, SNES 256x224, N64 640x480) to a texture drawn per
  * the system's screen settings, feeds the samples (mono or stereo) to a raylib
@@ -19,7 +19,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include "raylib.h"
-#include "../embed/nsomod.h"
+#include "../systems/nsomod.h"
 #include "padmap.h"
 #include "crtgeom.h"
 
@@ -165,7 +165,7 @@ static inline int Embed_PaceFramesMax(double *acc, double dt, double fps, int ma
     if (dt > 0.1) dt = 0.1;
     *acc += dt;
     int n = 0;
-    while (*acc >= step && n < maxN) { *acc -= step; n++; }
+    while (*acc >= step - 1e-9 && n < maxN) { *acc -= step; n++; }   /* 1e-9: 2 x (1/60) is a 1/30 step */
     if (*acc >= step) *acc = 0.0;
     return n;
 }
@@ -268,6 +268,7 @@ bool Embed_Start(const char *modulePath, const char *dataPath, const char *state
 void Embed_SetPadMap(const PadSysMap *map, int kind);   /* kind: 0 NES, 1 SNES, 2 N64 */
 /* One NSO frame: input, game frames, audio. false = the player chose Quit. */
 bool Embed_Update(float dt);
+void Embed_SetRewindTap(bool on);
 /* blur/blurDirLoc: main.c's separable 5-tap shader (id 0 = downscale only). */
 void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_COUNT], Shader blur, int blurDirLoc);
 /* After Embed_Update returned false: the frozen frame at t (0..1) of the way into card. */
@@ -353,6 +354,9 @@ void Rewind_LocalPublishCount(void);
 bool Rewind_LocalPixelsDue(void);
 void Rewind_LocalShow(const unsigned char *rgb24, int w, int h);
 void Rewind_LocalClear(void);
+void Rewind_LocalSetOldest(bool any, uint32_t frame);
+uint32_t Rewind_LocalStopAt(void);
+uint32_t Rewind_LocalStride(void);
 
 /* Screen dimmed by dim, then tex (id 0: a black panel) at p of the way from card to game. */
 void Embed_DrawZoomCrt(Texture2D tex, Rectangle game, Rectangle card, float p, float alpha, float dim, bool crt, bool scan, bool flip_y)
@@ -384,6 +388,7 @@ void Embed_ExternalSetChildVisible(bool visible) { (void)visible; }
 void Embed_ShowExternalWindow(unsigned long window) { (void)window; }
 int Embed_ExternalResult(void) { return EMBED_EXTERNAL_NONE; }
 bool Embed_Update(float dt) { (void)dt; return false; }
+void Embed_SetRewindTap(bool on) { (void)on; }
 void Embed_Draw(Font font, EmbedScreen screen, const char *const text[EMBED_TXT_COUNT], Shader blur, int blurDirLoc)
 { (void)font; (void)screen; (void)text; (void)blur; (void)blurDirLoc; }
 void Embed_DrawBack(EmbedScreen screen, Rectangle card, float t) { (void)screen; (void)card; (void)t; }
@@ -500,9 +505,10 @@ static struct {
     nsomod_game_fps_fn gameFps;            /* optional: rolling 1 s game logic fps */
     int refreshHz;                         /* the display's, read with the window size (start, resize) */
     double dtPend;                         /* nsomod_frame_dt: measured time not yet given to a frame */
-    RenderTexture2D gpuRt;                 /* the module's picture, upright, for every draw path below */
-    Texture2D cpuTex;                      /* the RGB24 texture embed.tex was, while gpuRt stands in */
-    bool gpu;
+    Texture2D cpuTex;                      /* the RGB24 texture embed.tex was, while the module's stands in */
+    bool gpu;                              /* embed.tex is the module's own texture (nsomod_frame_texture) */
+    bool texFlip;                          /* ... stored bottom-up (its flip_y) */
+    RenderTexture2D holdRt;                /* the last picture while a restart recreates the module's texture */
     bool portsetOpen, portsetWait;
     float portsetT, portsetRepT, portsetHold;
     int portsetSel, portsetScroll, portsetRepDir;
@@ -554,37 +560,63 @@ static void Embed_SnapBind(void)
 }
 
 static int embedLoopFps = 60;   /* NSO's loop rate while a game runs (main.c's FPS otherwise) */
+/* In-process games present on the display's vsync, as the ports do standalone, instead of NSO's
+ * 60 FPS sleep timer (no vsync: frames drifted against the refresh, tore, and the pacing below saw
+ * a jittery dt). embedVsyncOff: the swap interval had no effect (e.g. Xvfb): the timer again. */
+static bool embedVsync = false, embedVsyncOff = false;
+static int embedVsyncFast = 0;
+/* N64 PC ports: a module snapshot every second of the game (not every frame: that cost SM64 ~13 ms and
+ * SpaghettiKart ~4 ms of a 16.7 ms frame), the last EMBED_RW_SNAPS kept; the rewind button taps back one
+ * snapshot (rewind.h Rewind_SetTap). Each snapshot is taken whole, in one frame. Snapshot k is the state
+ * before game frame k * stride; slot (k % EMBED_RW_SNAPS). Other in-process games keep one per frame. */
+#define EMBED_RW_SNAPS 6
+static bool embedRewindTap = false;
+void Embed_SetRewindTap(bool on) { embedRewindTap = on; }
+static uint32_t embedSnapFrame[EMBED_RW_SNAPS];   /* the frame each slot holds, 0 = empty */
+static double embedSnapDt[EMBED_RW_SNAPS];
+static bool embedSnapPrimed;   /* the module's first snapshot (it copies the whole state, 0.1-0.3 s) is taken at once */
+/* Tell rewind.h which snapshots exist (its thumbnails and how far back a tap can go). */
+static void Embed_SnapWindow(void)
+{
+    bool any = false;
+    uint32_t oldest = 0;
+    for (int i = 0; i < EMBED_RW_SNAPS; i++)
+        if (embedSnapFrame[i] && (!any || embedSnapFrame[i] < oldest)) { any = true; oldest = embedSnapFrame[i]; }
+    Rewind_LocalSetOldest(any, oldest);
+}
+/* The module's history is gone (restart, suspend point loaded): no snapshot leads anywhere now. */
+static void Embed_RewindClear(void)
+{
+    memset(embedSnapFrame, 0, sizeof(embedSnapFrame));
+    embedSnapPrimed = false;
+    Rewind_LocalClear();
+}
 
 /* The whole game texture: an RGB24 upload is top-down; a zero-copy picture lives in a RenderTexture
  * (bottom-up), so it is presented with flip_y. */
 static inline Rectangle Embed_TexSrc(void)
 {
-    return Embed_TextureSrc(embed.tex.width, embed.tex.height, embed.gpu);
+    return Embed_TextureSrc(embed.tex.width, embed.tex.height, embed.gpu && embed.texFlip);
 }
 
-/* Zero-copy picture (nsomod_frame_texture): copy the module's texture into gpuRt (one GPU draw, no
- * readback) and let embed.tex be it, so the game view, the zoom, the blur and CRT Geometry draw it
- * unchanged. Placement comes from frame()'s aspect and the native size (Embed_Dest); the texture's
- * size is detail only. */
+/* Zero-copy picture (nsomod_frame_texture): embed.tex is the module's texture itself (no copy, no
+ * readback), so the game view, the zoom, the blur and CRT Geometry draw it directly; Embed_TexSrc
+ * flips it when it is bottom-up. Placement comes from frame()'s aspect and the native size
+ * (Embed_Dest); the texture's size is detail only. */
 static bool Embed_GpuFrame(const NsomodFrame *f)
 {
+    /* frame() leaves the module's framebuffer and viewport bound: back to the screen's (raylib's
+     * own restore; the copy this replaced did it with its BeginTextureMode/EndTextureMode) */
+    EndTextureMode();
     NsomodTexture nt = { 0 };
     if (!embed.frameTexture || !embed.frameTexture(&nt) || !nt.id || nt.width <= 0 || nt.height <= 0) return false;
-    if (!embed.gpuRt.id || embed.gpuRt.texture.width != nt.width || embed.gpuRt.texture.height != nt.height) {
-        if (embed.gpuRt.id) UnloadRenderTexture(embed.gpuRt);
-        embed.gpuRt = LoadRenderTexture(nt.width, nt.height);
-        SetTextureFilter(embed.gpuRt.texture, TEXTURE_FILTER_BILINEAR);
-    }
     Texture2D src = { .id = nt.id, .width = nt.width, .height = nt.height, .mipmaps = 1,
                       .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
-    /* Paint an upright scene into gpuRt (same origin as the screen). gpuRt is then presented with
-     * Embed_TexSrc(), which flips it as every RenderTexture must be. */
-    BeginTextureMode(embed.gpuRt);
-    DrawTexturePro(src, Embed_TextureSrc(nt.width, nt.height, nt.flip_y),
-                   (Rectangle){ 0, 0, (float)nt.width, (float)nt.height }, (Vector2){ 0 }, 0.0f, WHITE);
-    EndTextureMode();
-    if (!embed.gpu) { embed.cpuTex = embed.tex; embed.gpu = true; }
-    embed.tex = embed.gpuRt.texture;
+    if (!embed.gpu) { embed.cpuTex = embed.tex; embed.gpu = true; embed.tex = (Texture2D){ 0 }; }
+    if (embed.tex.id != src.id || embed.tex.width != src.width || embed.tex.height != src.height)
+        SetTextureFilter(src, TEXTURE_FILTER_BILINEAR);   /* a detail texture is scaled down */
+    embed.tex = src;
+    embed.texFlip = nt.flip_y;
     if (f && f->aspect_x > 0 && f->aspect_y > 0) { embed.aspX = f->aspect_x; embed.aspY = f->aspect_y; }
     else embed.aspX = embed.aspY = 0;
     if (nt.width != embed.fbw || nt.height != embed.fbh) embed.blurReady = false;
@@ -593,16 +625,35 @@ static bool Embed_GpuFrame(const NsomodFrame *f)
     return true;
 }
 
-/* Zero-copy picture: a CPU picture only when one is needed (suspend thumbnail, rewind strip): read back gpuRt. */
+/* Zero-copy picture: Restart shuts the module down, and its texture with it: copy the picture once
+ * into holdRt and show that until the new module's first frame (Embed_GpuFrame). */
+static void Embed_HoldPicture(void)
+{
+    if (!embed.gpu || !embed.tex.id || (embed.holdRt.id && embed.tex.id == embed.holdRt.texture.id)) return;   /* already held */
+    if (!embed.holdRt.id || embed.holdRt.texture.width != embed.tex.width || embed.holdRt.texture.height != embed.tex.height) {
+        if (embed.holdRt.id) UnloadRenderTexture(embed.holdRt);
+        embed.holdRt = LoadRenderTexture(embed.tex.width, embed.tex.height);
+        SetTextureFilter(embed.holdRt.texture, TEXTURE_FILTER_BILINEAR);
+    }
+    BeginTextureMode(embed.holdRt);
+    ClearBackground(BLACK);
+    DrawTexturePro(embed.tex, Embed_TexSrc(), (Rectangle){ 0, 0, (float)embed.tex.width, (float)embed.tex.height },
+                   (Vector2){ 0 }, 0.0f, WHITE);
+    EndTextureMode();
+    embed.tex = embed.holdRt.texture;
+    embed.texFlip = true;   /* a RenderTexture is bottom-up */
+}
+
+/* Zero-copy picture: a CPU picture only when one is needed (suspend thumbnail, rewind strip): read back the module's texture. */
 static Image Embed_GpuImage(void)
 {
     if (!embed.gpu) return (Image){ 0 };
-    Image img = LoadImageFromTexture(embed.gpuRt.texture);
-    if (img.data) ImageFlipVertical(&img);   /* a RenderTexture is bottom-up; CPU rows are top-down */
+    Image img = LoadImageFromTexture(embed.tex);
+    if (img.data && embed.texFlip) ImageFlipVertical(&img);   /* bottom-up rows; CPU rows are top-down */
     return img;
 }
 
-/* Zero-copy picture: a rewind-strip picture (at most 256 x 240, RGB24): gpuRt scaled down on the GPU, then read back.
+/* Zero-copy picture: a rewind-strip picture (at most 256 x 240, RGB24): the picture scaled down on the GPU, then read back.
  * Only for thumbnails and the picture shown while rewinding, not every frame. */
 static unsigned char *Embed_GpuRewindPixels(int *w, int *h)
 {
@@ -619,7 +670,7 @@ static unsigned char *Embed_GpuRewindPixels(int *w, int *h)
     }
     BeginTextureMode(small);
     ClearBackground(BLACK);
-    DrawTexturePro(embed.gpuRt.texture, Embed_TexSrc(),
+    DrawTexturePro(embed.tex, Embed_TexSrc(),
                    (Rectangle){ 0, 0, 256, (float)sh }, (Vector2){ 0 }, 0.0f, WHITE);
     EndTextureMode();
     Image img = LoadImageFromTexture(small.texture);
@@ -735,7 +786,7 @@ static void Embed_AdoptFrameSize(int w, int h, int aspX, int aspY)
     if (w <= 0 || h <= 0) return;
     if (aspX > 0 && aspY > 0) { embed.aspX = aspX; embed.aspY = aspY; }
     else embed.aspX = embed.aspY = 0;
-    if (embed.gpu) return;   /* zero-copy: embed.tex is gpuRt's (Embed_GpuFrame) */
+    if (embed.gpu) return;   /* zero-copy: embed.tex is the module's (Embed_GpuFrame) */
     if (w == embed.fbw && h == embed.fbh && embed.tex.id) return;
     if (embed.tex.id) UnloadTexture(embed.tex);
     img = GenImageColor(w, h, BLACK);
@@ -800,6 +851,8 @@ bool Embed_Start(const char *modulePath, const char *dataPath, const char *state
 {
     if (embed.active) return false;
     memset(&embed, 0, sizeof(embed));
+    memset(embedSnapFrame, 0, sizeof(embedSnapFrame));
+    embedSnapPrimed = false;
     if (embedRetainedSo && strcmp(embedRetainedPath, modulePath) != 0)
         Embed_DiscardRetainedModule();
     if (embedRetainedSo && strcmp(embedRetainedPath, modulePath) == 0) {
@@ -880,6 +933,7 @@ void Embed_Stop(void)
     if (!embed.active) return;
     N64Pad_Rumble(0.0f);
     for (int p = 1; p < N64PAD_MAX_RUMBLE; p++) N64Pad_RumblePad(p, 0.0f);
+    if (embedVsync) { ClearWindowState(FLAG_VSYNC_HINT); embedVsync = false; }   /* the menus keep main.c's timer */
     if (embedLoopFps != 60) { SetTargetFPS(60); embedLoopFps = 60; }   /* main.c's FPS */
     if (embed.loadThreadStarted) {
         pthread_join(embed.loadThread, NULL);
@@ -904,9 +958,9 @@ void Embed_Stop(void)
     }
     if (embed.audio) UnloadAudioStream(embed.stream);
     if (embed.ownAudioDevice) CloseAudioDevice();
-    if (embed.gpu) {   /* Zero-copy picture: embed.tex is gpuRt's; the RGB24 one waits in cpuTex */
-        UnloadRenderTexture(embed.gpuRt);
-        embed.gpuRt = (RenderTexture2D){ 0 };
+    if (embed.gpu) {   /* Zero-copy picture: embed.tex is the module's (not NSO's to unload); the RGB24 one waits in cpuTex */
+        if (embed.holdRt.id) UnloadRenderTexture(embed.holdRt);
+        embed.holdRt = (RenderTexture2D){ 0 };
         embed.tex = embed.cpuTex;
         embed.gpu = false;
     }
@@ -1102,6 +1156,7 @@ static void Embed_PumpAudio(void)
 static bool Embed_Reload(void)
 {
     if (!embed.so || !embed.api || !embed.moduleInitialized) return false;
+    Embed_HoldPicture();
     if (embed.api->keep_loaded) {
         embed.api->shutdown();
         embed.moduleInitialized = false;
@@ -1111,7 +1166,7 @@ static bool Embed_Reload(void)
         Embed_PortsetSyncWideNow();   /* the port's widescreen switch follows its aspect setting */
         embed.pendN = 0;
         embed.last = NULL;
-        Rewind_LocalClear();
+        Embed_RewindClear();
         return true;
     }
     embed.api->shutdown();
@@ -1149,7 +1204,7 @@ static bool Embed_Reload(void)
     Embed_PortsetSyncWideNow();   /* the port's widescreen switch follows its aspect setting */
     embed.pendN = 0;
     embed.last = NULL;   /* the old copy's buffer */
-    Rewind_LocalClear();
+    Embed_RewindClear();
     return true;
 }
 
@@ -1775,7 +1830,7 @@ static bool Embed_FinishLoad(void)
         embed.last = f.rgb24;
     }
     embed.blackT = EMBED_LOAD_SEC;
-    Rewind_LocalClear();   /* the history led to the frame before the load */
+    Embed_RewindClear();   /* the history led to the frame before the load */
     Embed_SetStatus("Suspend point loaded");
     return true;
 }
@@ -2251,9 +2306,18 @@ bool Embed_Update(float dt)
             want = (int)(paceFps + 0.5);
             if (hz >= 60 && want > hz) want = hz;
         }
-        if (want != embedLoopFps) { SetTargetFPS(want); embedLoopFps = want; }
+        const int hz = embed.refreshHz >= 30 ? embed.refreshHz : 60;
+        if (!embedVsync && !embedVsyncOff) { SetWindowState(FLAG_VSYNC_HINT); embedVsync = true; embedVsyncFast = 0; }
+        else if (embedVsync) {   /* far faster than the refresh for half a second: vsync does nothing here */
+            embedVsyncFast = dt > 0.0f && dt < 1.0 / (1.5 * hz) ? embedVsyncFast + 1 : 0;
+            if (embedVsyncFast > hz / 2) { ClearWindowState(FLAG_VSYNC_HINT); embedVsync = false; embedVsyncOff = true; }
+        }
+        if (embedVsync) {   /* the refresh paces the loop: no second limiter on top; a vsync tick's dt is one refresh */
+            if (embedLoopFps != 0) { SetTargetFPS(0); embedLoopFps = 0; }
+            if (fabs(dt - 1.0 / hz) < 0.25 / hz) dt = (float)(1.0 / hz);
+        } else if (want != embedLoopFps) { SetTargetFPS(want); embedLoopFps = want; }
     }
-    int n = Embed_PaceFramesMax(&embed.acc, dt, paceFps, Embed_PaceMax(paceFps, embedLoopFps));
+    int n = Embed_PaceFramesMax(&embed.acc, dt, paceFps, Embed_PaceMax(paceFps, embedLoopFps ? embedLoopFps : (embed.refreshHz >= 30 ? embed.refreshHz : 60)));
     if (rwPaused) n = 0;
     const double stepDt = Embed_FrameDt(&embed.dtPend, dt, n);   /* before fast forward multiplies n */
     if (rwPaused) { embed.acc = 0.0; embed.dtPend = 0.0; }
@@ -2270,6 +2334,35 @@ bool Embed_Update(float dt)
             Rewind_LocalCtl(&rwPaused, &rwBack, &rwFf);   /* a step stops by itself */
             if (rwPaused) break;
             size_t sz = embed.snap->size;
+            if (rwBack && embedRewindTap) {   /* a tap: back to the snapshot the step stops at (its frame, which
+                                               * holds one), then that frame again */
+                const uint32_t stride = Rewind_LocalStride(), to = Rewind_LocalStopAt();
+                const int slot = (int)((to / stride) % EMBED_RW_SNAPS);
+                if (to > 0 && to < embed.rwFrame && to % stride == 0 && embedSnapFrame[slot] == to && Rewind_LocalHistory() > 0) {
+                    while (embed.rwFrame > to && Rewind_LocalHistory() > 0) {
+                        embed.rwFrame--;
+                        Rewind_LocalPublish(NULL, 0, 0, true);   /* counts down; at `to` the screen pauses */
+                    }
+                    NsomodInput none = { 0 };
+                    if (embed.rwFrame == to && embed.snap->load(embed.ring + (size_t)slot * sz)) {
+                        for (int k = 0; k < EMBED_RW_SNAPS; k++) if (embedSnapFrame[k] > to) embedSnapFrame[k] = 0;   /* the future is gone */
+                        Embed_SendDt(embedSnapDt[slot]);
+                        f = Embed_CallFrame(&none);
+                        if (embed.frameTexture) {
+                            int rw_, rh_;
+                            Embed_GpuFrame(&f);
+                            const unsigned char *px = Embed_GpuRewindPixels(&rw_, &rh_);
+                            if (px) Rewind_LocalShow(px, rw_, rh_);
+                        } else Rewind_LocalShow(f.rgb24, f.width, f.height);
+                    } else {   /* the module cannot go there: nothing to rewind */
+                        for (int k = 0; k < EMBED_RW_SNAPS; k++) embedSnapFrame[k] = 0;
+                        Rewind_LocalClear();
+                    }
+                    Embed_SnapWindow();
+                    fast = true;
+                }
+                break;
+            }
             if (rwBack) {   /* every frame back this tick allows (counted one by one, so a step stops at its
                               * frame), then one jump to the last one's snapshot and that frame again: one
                               * restore and one game frame per tick, not one per frame */
@@ -2300,14 +2393,32 @@ bool Embed_Update(float dt)
                 break;
             }
             bool logic = !embed.willLogic || embed.willLogic();
-            if (logic) {
+            const bool rec = logic;
+            bool snapped = false;
+            if (rec && embedRewindTap) {   /* one whole snapshot a second, in this frame */
+                const uint32_t stride = Rewind_LocalStride(), next = embed.rwFrame + 1;
+                if (!embedSnapPrimed && next % stride != 0) {   /* not kept: the first one is the slow one, so it comes
+                                                                  * with the game's first frame, not a second later */
+                    embed.snap->save(embed.ring);
+                    embedSnapPrimed = true;
+                }
+                if (next % stride == 0) {
+                    embedSnapPrimed = true;
+                    const int slot = (int)((next / stride) % EMBED_RW_SNAPS);
+                    embed.snap->save(embed.ring + (size_t)slot * sz);
+                    embedSnapFrame[slot] = next;
+                    embedSnapDt[slot] = stepDt;
+                    snapped = true;
+                }
+            } else if (rec) {
                 embed.snap->save(embed.ring + (size_t)((embed.rwFrame + 1) % EMBED_RW_FRAMES) * sz);
                 embedRwDt[(embed.rwFrame + 1) % EMBED_RW_FRAMES] = stepDt;
             }
             Embed_SendDt(stepDt);
             f = Embed_CallFrame(&p1);
-            if (logic) {
+            if (rec) {
                 embed.rwFrame++;
+                if (snapped) Embed_SnapWindow();
                 if (embed.frameTexture) {   /* Zero-copy picture: read a picture back only for a thumbnail */
                     int rw_, rh_;
                     const unsigned char *px = NULL;
@@ -2685,7 +2796,7 @@ void Embed_DrawBack(EmbedScreen screen, Rectangle card, float t)
                                  embed.fbw, embed.fbh);
     float q = 1.0f - t;
     Embed_DrawZoomCrt(embed.tex, a, card, 1.0f - Embed_BackEase(t), q * q, 0.35f * q,
-                      Embed_UseCrt(screen), Embed_CrtScan(screen), embed.gpu);
+                      Embed_UseCrt(screen), Embed_CrtScan(screen), embed.gpu && embed.texFlip);
 }
 
 void Embed_DrawExternalResumeFrame(EmbedScreen screen)

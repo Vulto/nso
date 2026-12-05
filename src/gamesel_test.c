@@ -88,11 +88,10 @@ int main(void)
         CHECK(smb >= 0 && strcmp(Gs_CfgValue(&gs_pipelines[smb], "roms/NES/x.nes"), "roms/NES/x.nes") == 0);
         int smw = Gs_FindPipeline("snes", "Super Mario World");
         CHECK(smw >= 0 && strcmp(Gs_CfgValue(&gs_pipelines[smw], "x"), "repos/snes/smw") == 0);
-        /* Blast Corps: the dumped ROM name installs it; playable needs its assets + stored ROM */
-        int bc = Gs_RowPipeline("n64", "Blast Corps (U) (V1.1) [!]", "Blast Corps");
-        CHECK(bc >= 0 && gs_pipelines[bc].needs != NULL);
-        CHECK(Gs_NeedsMet(&gs_pipelines[bc], NeedsAll, NULL));
-        CHECK(!Gs_NeedsMet(&gs_pipelines[bc], NeedsNoRom, NULL));
+        /* a pipeline with needs: playable only when its assets and stored ROM are there */
+        GamePipeline nd = { .needs = "repos/n64/x/assets/a.ttf;saves/n64/x/x.z64" };
+        CHECK(Gs_NeedsMet(&nd, NeedsAll, NULL));
+        CHECK(!Gs_NeedsMet(&nd, NeedsNoRom, NULL));
         CHECK(Gs_NeedsMet(&gs_pipelines[smb], NULL, NULL));   /* no needs: binary alone */
         GamePipeline two = { .needs = "a;;b" };
         int seen = 0;

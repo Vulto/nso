@@ -2,9 +2,9 @@
 
 NSO is a Nintendo Switch Online-style launcher, written in C with Raylib.
 This release plays emulated games with the bundled Mednafen: NES, SNES, and
-Mega Drive, and N64 PC ports (Super Mario 64, built on your machine; N64 has
-no Mednafen core, so its status menu has the PC Ports and Emulated (box art)
-tabs, no Statistics). GameCube is hidden in
+Mega Drive; N64 ROMs with the bundled mupen64plus; and N64 PC ports (Super
+Mario 64, built on your machine; its status menu has the PC Ports and Emulated
+(box art) tabs, no Statistics). GameCube is hidden in
 the release build. Put legally obtained ROMs in each system's folder under `roms/`.
 Cover images are not shipped; scrape them from the Emulated tab of the
 status menu (S).
@@ -21,6 +21,9 @@ folder. You should have:
 - `nso` — the launcher (self-contained; UI fonts, system cards and sounds are embedded)
 - `mednafen` — the bundled emulator (must sit next to `nso`; there is no
   system-Mednafen fallback)
+- `mupen64plus/` — the bundled N64 emulator: the mupen64plus front end, core,
+  audio / input / RSP plugins, the GLideN64 video plugin, `data/` and their
+  licenses (must sit next to `nso`; no system fallback)
 - `nso-norumble.so` — used automatically when Rumble is turned off
 - `README.md`
 - `CHANGELOG.md`
@@ -30,6 +33,7 @@ Put legally obtained ROMs next to the binary, in a per-system folder:
 ```
 roms/NES/
 roms/SNES/
+roms/N64/
 roms/MegaDrive/
 ```
 
@@ -42,7 +46,8 @@ the binary. Covers you scrape are saved under `assets/images/systems/<system>/`.
 You need `curl` only to scrape box art. OpenGL and X11 are required.
 
 If `mednafen` is missing from that folder, starting a game shows
-"Bundled Mednafen is missing" instead of doing nothing.
+"Bundled Mednafen is missing" instead of doing nothing (an N64 ROM without
+`mupen64plus/` shows "Bundled mupen64plus is missing").
 
 
 ## ROM folders and versions
@@ -96,7 +101,7 @@ Ports, Emulated, Statistics (Y cycles them).
 it ready: in the background NSO downloads the official SMB Vanilla 0.1.0 Linux
 release from its own project (codeberg.org/dannysp/SMB-Vanilla; checked by
 sha256, unpacked unchanged) and NSO's small compatibility module for it (from
-the NSO release), both into `ports/NES/smb/`; nothing to install by hand. NSO never
+the NSO release), both into `systems/nes/smb/`; nothing to install by hand. NSO never
 ships the port itself. The release needs SDL3 on the system (`libsdl3-0` /
 `SDL3` / `sdl3`), as its own README says. In the game's info menu (X) the row
 **Play as: ‹ PC port / Emulated ›** switches between the port and Mednafen;
@@ -117,9 +122,9 @@ names any that are missing; then it downloads sm64ex's source at the pinned
 nso-dev tag (github.com/nso-dev/sm64ex, sha256 checked),
 builds it together with NSO's own module (its source is inside `nso`) and the
 assets from your ROM, keeps only `libsm64mod.so` and `libsm64game.so` in
-`ports/N64/sm64/`, and deletes the source and the build. A few minutes; the state
+`systems/n64/sm64/`, and deletes the source and the build. A few minutes; the state
 line reads "Getting ready..." meanwhile. If the build fails, the line says so
-and `ports/N64/sm64/build.log` is kept. Saves go to `saves/n64/sm64ex/`. In game:
+and `systems/n64/sm64/build.log` is kept. Saves go to `saves/n64/sm64ex/`. In game:
 the Suspend Menu (Home), suspend points, and the rewind / fast-forward screen
 (tap ZR; Star rewinds, ZR fast-forwards, B closes).
 
@@ -137,9 +142,9 @@ build fetches its other libraries itself with git),
 builds it with NSO's own module (its source is inside `nso`), makes the game's
 asset archive `sf64.o2r` from your ROM with Starship's own extractor (no
 dialog), keeps only `libstarshipmod.so`, `libsf64game.so`, `sf64.o2r` and
-`starship.o2r` in `ports/N64/starship/`, and deletes the source and the build.
+`starship.o2r` in `systems/n64/starship/`, and deletes the source and the build.
 Longer than SM64 (a big C++ build); the state line reads "Getting ready..."
-meanwhile, and a failed build keeps `ports/N64/starship/build.log`. Saves and
+meanwhile, and a failed build keeps `systems/n64/starship/build.log`. Saves and
 Starship's settings go to `saves/n64/starship/`. In game: the Suspend Menu
 (Home), suspend points, CRT Geometry, and the rewind / fast-forward screen
 (tap ZR; Star rewinds, ZR fast-forwards, B closes).
@@ -151,18 +156,18 @@ way as Starship: the same tool check (plus `python3`), SpaghettiKart's
 source at the pinned nso-dev tag (github.com/nso-dev/SpaghettiKart, with
 libultraship from nso-dev at its pin and Torch at the upstream commit it
 pins, sha256 checked), and NSO's own module (source inside `nso`,
-`embed/spaghettikart`),
+`systems/n64/spaghettikart`),
 the asset archives `mk64.o2r` and `spaghetti.o2r` made from your ROM with
 SpaghettiKart's own extractor; only `libspaghettikartmod.so`, `libmk64game.so`,
-`mk64.o2r` and `spaghetti.o2r` stay in `ports/N64/spaghettikart/`, the source
+`mk64.o2r` and `spaghetti.o2r` stay in `systems/n64/spaghettikart/`, the source
 and the build are deleted, and a failed build keeps
-`ports/N64/spaghettikart/build.log`. Saves and SpaghettiKart's settings go to
+`systems/n64/spaghettikart/build.log`. Saves and SpaghettiKart's settings go to
 `saves/n64/spaghettikart/` (on the first start, a copy of an older
 `saves/n64/mk64/` goes there; the old folder stays). In game: the Suspend
 Menu (Home), CRT Geometry and SpaghettiKart settings (Graphics with an FPS
 choice, Gameplay, Fixes, HUD, Cheats, Developer), rewind and fast forward as in
 Star Fox 64 (fast forward 4x at every FPS setting; the game's C++ objects live
-in a heap region NSO keeps with the game's memory, `embed/spaghettikart/nsoheap.cpp`).
+in a heap region NSO keeps with the game's memory, `systems/n64/spaghettikart/nsoheap.cpp`).
 No suspend points yet: the race points into libultraship's loaded resources
 (sound banks, samples, models), which sit elsewhere in every run, so Load and
 Save are hidden for this game.
@@ -225,7 +230,8 @@ make test
 ```
 
 `make release` produces `dist/nso-<version>-linux-x86_64.tar.gz` with `nso`,
-the bundled `mednafen`, and `nso-norumble.so`. NSO's fonts, main-menu system
+the bundled `mednafen`, the bundled `mupen64plus/` folder (`make mupen64plus`
+builds its trees first), and `nso-norumble.so`. NSO's fonts, main-menu system
 cards, UI art, UI sounds and the CRT Geometry shader are embedded in `nso`, and Raylib is
 linked statically. Scrapable game box arts are not embedded; users scrape
 covers themselves. glibc, OpenGL and X11 remain dynamic (Mednafen also keeps
@@ -360,7 +366,7 @@ the Recompilation / Native source port statistics (build with
   - **Banjo-Kazooie (Lighthouse), and the older Mario Kart 64 SpaghettiKart binary:** the
     same libultraship hook as Ocarina of Time, as `tools/lighthouse-nsocrt.patch` and
     `tools/spaghettikart-nsocrt.patch` (`patch -p1` in `repos/n64/Lighthouse` /
-    `repos/n64/spaghettikart`, rebuild). Mario Kart 64 itself is now the in-process port
+    `repos/n64/spaghettikart-src`, rebuild). Mario Kart 64 itself is now the in-process port
     above, which NSO draws itself. These ports use NSO's generic End-menu launcher
     (`nso --menu-launcher`), which stops the game right after End, so the last frame would
     already be filtered. For `crtHook` games the launcher therefore creates the flag file
@@ -504,6 +510,14 @@ Force Gemini, Conker's Bad Fur Day, Banjo-Tooie
 Most N64 ones need `clang`, `lld` (`ld.lld`), `cmake`, `ninja`, SDL2 and
 GTK 3; GoldenEye 007 also needs `xdelta3`. A missing tool is reported in the
 gear screen before anything is built.
+
+## Third-party emulators
+
+NES, SNES and Mega Drive ROMs run in [Mednafen](https://mednafen.github.io/) (GPL-2.0-or-later).
+N64 ROMs run in [mupen64plus](https://github.com/mupen64plus) (mupen64plus-core, -ui-console,
+-audio-sdl, -input-sdl, -rsp-hle; GPL-2.0-or-later) with the
+[GLideN64](https://github.com/gonetz/GLideN64) video plugin (GPL-2.0-or-later). Each runs as its
+own process; their licenses are in their trees and in the release's `mupen64plus/LICENSES/`.
 
 ## Third-party font
 

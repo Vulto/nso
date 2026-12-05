@@ -21,8 +21,9 @@
  * the SNES map reaches the zelda3 / sm ports (zelda3.ini, sm.ini: Controls lists under
  * [KeyMap] and [GamepadMap]) and the snesrecomp ports (keybinds.ini [player1], keyboard only).
  * N64 (n64.map.<button>.*): up|down|left|right (D-pad), stickup|stickdown|stickleft|stickright,
- * start|a|b|z|l|r, cup|cdown|cleft|cright. It reaches the games NSO runs itself (embed.h); no N64
- * port reads it (their SDL controller setups are their own) and there is no Mednafen N64 module.
+ * start|a|b|z|l|r, cup|cdown|cleft|cright. It reaches the games NSO runs itself (embed.h) and the
+ * N64 ROMs run by mupen64plus (input-sdl's Input-SDL-Control1, PadMap_MupenWords); no N64 port reads
+ * it (their SDL controller setups are their own).
  * GameCube (gamecube.map.<button>.*): up|down|left|right (D-pad), stickup|stickdown|stickleft|stickright,
  * start|a|b|x|y|z|l|r, lanalog|ranalog (the analog L / R triggers), cup|cdown|cleft|cright (C-stick).
  * The Settings menu stores the map the same way; it is not handed to an emulator yet.
@@ -340,6 +341,72 @@ static inline bool PadMap_Clear(const PadSys *sys, const char *cfgPath)
 
 static inline bool PadMap_NesClear(const char *cfgPath) { return PadMap_Clear(&PADSYS_NES, cfgPath); }
 
+/* ---- Live N64 pad at NES/SNES launch ----
+ * Mednafen's joystick id is bus, vendor, product, version, axes, buttons (4 hex
+ * digits each). The bus changes between wired USB (0003) and Bluetooth (0005),
+ * and the axis count is part of the id (Switch-style N64: 4 axes, D mode: 8).
+ * A saved nes.map.joydev / snes.map.joydev is the layout the map was recorded
+ * in, not the device the game must be bound to. At launch the binding uses the
+ * full id of the N64 pad connected now. */
+
+enum { PAD_N64_LAYOUT_NONE = 0, PAD_N64_LAYOUT_SWITCH = 1, PAD_N64_LAYOUT_D = 2 };
+
+static inline unsigned PadMap_IdField(const char *id, int field)
+{
+    char tmp[5];
+    if (!id || strlen(id) != 32 || field < 0 || field > 5) return 0;
+    memcpy(tmp, id + field * 4, 4);
+    tmp[4] = '\0';
+    return (unsigned)strtoul(tmp, NULL, 16);
+}
+
+/* Switch-style: 057e:2019, or 057e:2009 (8BitDo in S mode over USB).
+ * D mode: 2dc8:2869. Bus and version are ignored. */
+static inline int PadMap_N64Layout(const char *id)
+{
+    unsigned vendor = PadMap_IdField(id, 1);
+    unsigned product = PadMap_IdField(id, 2);
+    if (vendor == 0x057e && (product == 0x2019 || product == 0x2009)) return PAD_N64_LAYOUT_SWITCH;
+    if (vendor == 0x2dc8 && product == 0x2869) return PAD_N64_LAYOUT_D;
+    return PAD_N64_LAYOUT_NONE;
+}
+
+static inline bool PadMap_IsN64PadId(const char *id)
+{
+    return PadMap_N64Layout(id) != PAD_N64_LAYOUT_NONE;
+}
+
+/* D-pad hat: Switch-style axes 2 and 3, D mode axes 6 and 7. */
+static inline int PadMap_TranslateAxis(int savedLayout, int liveLayout, int idx)
+{
+    if (savedLayout == liveLayout || savedLayout == PAD_N64_LAYOUT_NONE || liveLayout == PAD_N64_LAYOUT_NONE)
+        return idx;
+    if (savedLayout == PAD_N64_LAYOUT_D && liveLayout == PAD_N64_LAYOUT_SWITCH) {
+        if (idx == 6) return 2;
+        if (idx == 7) return 3;
+    } else if (savedLayout == PAD_N64_LAYOUT_SWITCH && liveLayout == PAD_N64_LAYOUT_D) {
+        if (idx == 2) return 6;
+        if (idx == 3) return 7;
+    }
+    return idx;
+}
+
+/* Point m at the live N64 pad. The saved joydev only says which layout the raw
+ * controls were recorded in. Button 0 stays button 0 (A in both layouts). */
+static inline void PadMap_BindLiveN64(PadSysMap *m, const char *liveId)
+{
+    int savedLayout, liveLayout;
+    if (!m || !PadMap_IsN64PadId(liveId)) return;
+    savedLayout = PadMap_N64Layout(m->joyId);
+    liveLayout = PadMap_N64Layout(liveId);
+    snprintf(m->joyId, sizeof(m->joyId), "%s", liveId);
+    if (savedLayout == PAD_N64_LAYOUT_NONE || savedLayout == liveLayout) return;
+    for (int i = 0; i < PAD_MAX_BTN; i++) {
+        if (m->b[i].jsKind == PAD_JS_AXIS_NEG || m->b[i].jsKind == PAD_JS_AXIS_POS)
+            m->b[i].jsIdx = PadMap_TranslateAxis(savedLayout, liveLayout, m->b[i].jsIdx);
+    }
+}
+
 /* ---- Mednafen ---- */
 
 /* The value of one nes.input.port1.gamepad.<button> setting:
@@ -384,6 +451,103 @@ static inline int PadMap_MednafenWordsSys(const PadSys *sys, const PadSysMap *m,
 static inline int PadMap_MednafenWords(const NesPadMap *m, char *buf, size_t cap, char **words, int max)
 {
     return PadMap_MednafenWordsSys(&PADSYS_NES, m, buf, cap, words, max);
+}
+
+/* ---- mupen64plus (N64 ROMs): mupen64plus-input-sdl (github.com/mupen64plus, GPL-2.0-or-later) ----
+ * Its config names a key by its SDL 1.2 keysym (key(N); input-sdl converts it to the SDL scancode);
+ * PadKeyInfo.scan is that scancode. 0 = a key input-sdl cannot name. */
+static inline int PadMap_MupenKey(int key)
+{
+    static const struct { int scan, sym; } map[] = {
+        { 40, 13 }, { 43, 9 }, { 44, 32 }, { 45, '-' }, { 46, '=' }, { 47, '[' }, { 48, ']' }, { 49, '\\' },
+        { 51, ';' }, { 52, '\'' }, { 53, '`' }, { 54, ',' }, { 55, '.' }, { 56, '/' }, { 39, '0' },
+        { 73, 277 }, { 74, 278 }, { 75, 280 }, { 76, 127 }, { 78, 281 },
+        { 79, 275 }, { 80, 276 }, { 81, 274 }, { 82, 273 },
+        { 84, 267 }, { 85, 268 }, { 86, 269 }, { 87, 270 }, { 88, 271 }, { 98, 256 }, { 99, 266 },
+        { 224, 306 }, { 225, 304 }, { 226, 308 }, { 228, 305 }, { 229, 303 }, { 230, 307 },
+    };
+    const PadKeyInfo *ki = PadMap_KeyInfo(key);
+    if (!ki) return 0;
+    if (ki->scan >= 4 && ki->scan <= 29) return 'a' + (ki->scan - 4);
+    if (ki->scan >= 30 && ki->scan <= 38) return '1' + (ki->scan - 30);
+    if (ki->scan >= 89 && ki->scan <= 97) return 257 + (ki->scan - 89);
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+        if (map[i].scan == ki->scan) return map[i].sym;
+    return 0;
+}
+
+/* One N64 button: "key(N) button(M)" / "key(N) axis(M+)"; "" when nothing is bound. */
+static inline void PadMap_MupenValue(const PadBind *b, bool joy, char *out, size_t n)
+{
+    int sym = PadMap_MupenKey(b->key);
+    size_t used = 0;
+    out[0] = '\0';
+    if (sym) used = (size_t)snprintf(out, n, "key(%d)", sym);
+    if (joy && b->jsKind != PAD_JS_NONE && used < n) {
+        if (b->jsKind == PAD_JS_BUTTON) snprintf(out + used, n - used, "%sbutton(%d)", used ? " " : "", b->jsIdx);
+        else snprintf(out + used, n - used, "%saxis(%d%c)", used ? " " : "", b->jsIdx, b->jsKind == PAD_JS_AXIS_POS ? '+' : '-');
+    }
+}
+
+/* One stick axis from its two directions (lo = left / up, hi = right / down): each kind only when
+ * both directions use it, "key(a,b) button(a,b)" / "axis(a-,b+)". */
+static inline void PadMap_MupenAxis(const PadBind *lo, const PadBind *hi, bool joy, char *out, size_t n)
+{
+    int a = PadMap_MupenKey(lo->key), b = PadMap_MupenKey(hi->key);
+    size_t used = 0;
+    out[0] = '\0';
+    if (a && b) used = (size_t)snprintf(out, n, "key(%d,%d)", a, b);
+    if (joy && used < n && lo->jsKind == PAD_JS_BUTTON && hi->jsKind == PAD_JS_BUTTON)
+        snprintf(out + used, n - used, "%sbutton(%d,%d)", used ? " " : "", lo->jsIdx, hi->jsIdx);
+    else if (joy && used < n && lo->jsKind >= PAD_JS_AXIS_NEG && hi->jsKind >= PAD_JS_AXIS_NEG)
+        snprintf(out + used, n - used, "%saxis(%d%c,%d%c)", used ? " " : "",
+                 lo->jsIdx, lo->jsKind == PAD_JS_AXIS_POS ? '+' : '-', hi->jsIdx, hi->jsKind == PAD_JS_AXIS_POS ? '+' : '-');
+}
+
+/* --set words for the custom N64 mapping (input-sdl's section version, so it is not cleared; manual mode, controller 1 plugged, SDL joystick 0 when the
+ * map has pad bindings, else the keyboard only); 0 when the mapping is the default (input-sdl's
+ * own auto-configuration stays) or buf is too small. */
+static inline int PadMap_MupenWords(const PadSysMap *m, char *buf, size_t cap, char **words, int max)
+{
+    static const struct { int btn; const char *name; } btns[] = {
+        { N64_BTN_RIGHT, "DPad R" }, { N64_BTN_LEFT, "DPad L" }, { N64_BTN_DOWN, "DPad D" }, { N64_BTN_UP, "DPad U" },
+        { N64_BTN_START, "Start" }, { N64_BTN_Z, "Z Trig" }, { N64_BTN_B, "B Button" }, { N64_BTN_A, "A Button" },
+        { N64_BTN_CRIGHT, "C Button R" }, { N64_BTN_CLEFT, "C Button L" }, { N64_BTN_CDOWN, "C Button D" },
+        { N64_BTN_CUP, "C Button U" }, { N64_BTN_R, "R Trig" }, { N64_BTN_L, "L Trig" },
+    };
+    const int nb = (int)(sizeof(btns) / sizeof(btns[0]));
+    char word[200], val[160];
+    size_t used = 0;
+    int n = 0;
+    bool joy = false;
+    if (!m->custom || max < 2 * (nb + 6)) return 0;
+    for (int i = 0; i < N64_BTN_COUNT; i++) if (m->b[i].jsKind != PAD_JS_NONE) joy = true;
+    for (int i = 0; i < nb + 6; i++) {
+        size_t len;
+        if (i == 0) snprintf(word, sizeof(word), "Input-SDL-Control1[version]=2");
+        else if (i == 1) snprintf(word, sizeof(word), "Input-SDL-Control1[mode]=0");
+        else if (i == 2) snprintf(word, sizeof(word), "Input-SDL-Control1[plugged]=True");
+        else if (i == 3) snprintf(word, sizeof(word), "Input-SDL-Control1[device]=%d", joy ? 0 : -1);
+        else if (i < nb + 4) {
+            PadMap_MupenValue(&m->b[btns[i - 4].btn], joy, val, sizeof(val));
+            snprintf(word, sizeof(word), "Input-SDL-Control1[%s]=%s", btns[i - 4].name, val);
+        } else if (i == nb + 4) {
+            PadMap_MupenAxis(&m->b[N64_BTN_SLEFT], &m->b[N64_BTN_SRIGHT], joy, val, sizeof(val));
+            snprintf(word, sizeof(word), "Input-SDL-Control1[X Axis]=%s", val);
+        } else {
+            PadMap_MupenAxis(&m->b[N64_BTN_SUP], &m->b[N64_BTN_SDOWN], joy, val, sizeof(val));
+            snprintf(word, sizeof(word), "Input-SDL-Control1[Y Axis]=%s", val);
+        }
+        len = strlen(word) + 1;
+        if (used + 6 + len > cap) return 0;
+        words[n++] = buf + used;
+        memcpy(buf + used, "--set", 6);
+        used += 6;
+        words[n++] = buf + used;
+        memcpy(buf + used, word, len);
+        used += len;
+    }
+    return n;
 }
 
 /* ---- NESRecomp ports: config.ini [Keyboard.Player1] / [Gamepad.Player1] ---- */

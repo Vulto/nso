@@ -1,7 +1,7 @@
 #!/bin/sh
 # raylib-dynlist.sh OUT HEADER... - an ld --dynamic-list of raylib's public API: every RLAPI
 # function declared in raylib.h and rlgl.h. nso links raylib whole and exports exactly these, so a
-# port module (embed/nsomod.h, "Shared raylib") calls NSO's own raylib and rlgl, in NSO's GL
+# port module (systems/nsomod.h, "Shared raylib") calls NSO's own raylib and rlgl, in NSO's GL
 # context, without linking raylib itself. Nothing else of nso is exported.
 set -e
 out=$1

@@ -1,7 +1,7 @@
 # NSO PC port contract
 
 Everything a PC port (Starship, SM64, MK64, and the next ones) must have to ship in NSO.
-Rules agreed with Jefferson, 2026-12-02. The in-process module ABI is `embed/nsomod.h`; the host is
+Rules agreed with Jefferson, 2026-12-02. The in-process module ABI is `systems/nsomod.h`; the host is
 `src/embed.h`; the general integration contract is `EMBED.md`. This file is the PC-port layer on top.
 
 Status column: **exists** = in NSO today (the API/function named); **added** = added with this
@@ -124,16 +124,16 @@ fast forward x4 (`EMBED_FF_SPEED`), thumbnails, sound dropped while either runs.
 | Item | Status |
 |---|---|
 | `NsomodConfig.data_path` = the port's save folder (`saves/n64/<port>`); config (`<port>.cfg.json`) and saves live there, read and written through `nsomod_cvar` `save` | exists |
-| Nothing written to `~`, the working directory or `ports/` (the install folder is read-only) | contract |
+| Nothing written to `~`, the working directory or `systems/` (the install folder is read-only) | contract |
 | ROMs are read in place and never copied, converted or modified; assets extracted from them (`.o2r` etc.) go in the port or save folder | contract |
 | NSO sets `NSO_WINDOW_WIDTH`/`NSO_WINDOW_HEIGHT` (updated on resize) and `AERO_RUMBLE`; anything else the engine needs it sets itself from `data_path` | exists |
 
-## 10. Build and packaging into ports/
+## 10. Build and packaging into systems/
 
 | Item | Status |
 |---|---|
-| One folder per port: `embed/<id>/` with `Makefile`, `nso-build.sh` and the module source; output `lib<id>mod.so` (plus `lib<id>game.so` if the game is a separate library), only `nsomod_*` symbols visible | exists |
-| Installs to `ports/<System>/<id>/` (`make install`); the PC Ports tab downloads from the pinned nso-dev fork tag (`src/portget.h`, `src/portsrc.h`), builds on the user's machine and installs there | exists |
+| One folder per port: `systems/<system>/<id>/` with `Makefile`, `nso-build.sh` and the module source; output `lib<id>mod.so` (plus `lib<id>game.so` if the game is a separate library), only `nsomod_*` symbols visible | exists |
+| Installs to `systems/<system>/<id>/` (`make install`); the PC Ports tab downloads from the pinned nso-dev fork tag (`src/portget.h`, `src/portsrc.h`), builds on the user's machine and installs there | exists |
 | NSO's own file for the port builds with `-O3 -Wall -Werror`; no network at build time beyond the pinned source | exists |
 | Linux x86_64; the module does not link raylib and uses NSO's instance (section 1); optional `nsomod_raylib_version` | added (NSO side); each port must drop its own GL/SDL |
 
@@ -144,3 +144,6 @@ the top of the file or the borrowed block names the origin, author, license and 
 rumble patch; SpaghettiKart, Starship, sm64ex and libultraship for the existing ports). Check that the
 license is compatible with how NSO is distributed before adding it, and ship the license text when it requires it.
 ROMs and Nintendo assets are never shipped.
+
+## 12. Language
+Always use C23 for new code. Never use other languages other than C23.

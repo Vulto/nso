@@ -6,8 +6,8 @@
  * them), opens the rewind screen with the game paused; inside it, holding ZL / Backspace rewinds and
  * holding ZR / Insert fast-forwards, releasing pauses again; a tap steps one thumbnail back or forward
  * (to the next thumbnail's frame, at fast-forward speed, Mednafen stopping there by itself: stop_at),
- * and B (pad or keyboard) closes it and
- * resumes the game once B is released. Holding them during play does nothing. A tap of ZL+ZR opens
+ * and A (pad) closes it and
+ * resumes the game once A is released. Keyboard B still closes it. Holding them during play does nothing. A tap of ZL+ZR opens
  * the Suspend Menu, as on Switch Online. A small patch in the Mednafen tree
  * (src/drivers/main.cpp, NSO_REWIND_SHM) publishes every emulated frame, the number of frames
  * that can still be rewound, whether the game is paused, and a thumbnail of the game
@@ -50,6 +50,15 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
  * game's, so `zl` is the Star button instead, and only inside the screen (Star rewinds, ZR fast-forwards); a
  * tap of ZR alone opens the screen, and ZL+ZR is no Suspend Menu (the Home button opens it). */
 void Rewind_SetN64(bool on);
+/* Local mode, N64 PC ports: the history is one snapshot a second (embed.h), so the rewind button is a tap: each
+ * tap steps back to the previous snapshot (a hold does not rewind continuously). Set after Rewind_BeginLocal. */
+void Rewind_SetTap(bool on);
+/* Tap mode: the oldest frame that still has a snapshot (any = false: none yet). Drops older thumbnails and sets how
+ * far back the game can go. */
+void Rewind_LocalSetOldest(bool any, uint32_t frame);
+/* The frame a step in progress stops at (0 = none), and the game's frames per thumbnail / snapshot. */
+uint32_t Rewind_LocalStopAt(void);
+uint32_t Rewind_LocalStride(void);
 /* The font holding nf-fa-star (U+F005), for the N64 captions' Star button. */
 void Rewind_SetStarFont(Font font);
 /* Local mode (in-process games): pic = where the game is drawn on screen; fw x fh = its frame size. */
@@ -111,7 +120,7 @@ static struct {
     bool session, pixel, scanlines, crtgeom, showControls, texOk, hidden, injBack, injIns, injPause, menuTap, filterPoint;
     bool gestBoth;   /* ZL+ZR were down together in this press */
     bool open;       /* the rewind screen is open */
-    bool holdPause;  /* closed with B: the game stays paused until B is released */
+    bool holdPause;  /* closed with A: the game stays paused until the close button is released */
     int run;         /* inside the screen: 0 paused, 1 / 2 rewinding / fast-forwarding (held),
                         3 / 4 a one-thumbnail step back / forward (tapped) */
     int inDir;       /* the trigger or key pressed while paused, not yet a hold: 1 rewind, 2 fast forward */
@@ -135,6 +144,8 @@ static struct {
     bool local;      /* in-process game: the header below lives in memory, keys are flags */
     Rectangle localPic;
     bool n64;        /* Rewind_SetN64 */
+    bool tap, tapAny;   /* Rewind_SetTap; a snapshot exists */
+    uint32_t tapOldest; /* tap mode: the oldest frame with a snapshot */
     int fw, fh;      /* the largest frame: Mednafen's RW_FW x RW_FH, or the in-process game's own */
     size_t frameBytes;
     uint8_t *upBuf;  /* Rewind_UploadLive's copy of the live frame */
@@ -145,6 +156,7 @@ static Font rwStarFont;   /* Rewind_SetStarFont, kept across sessions */
 #define RW_STAR_CP 0xF005 /* nf-fa-star */
 
 void Rewind_SetN64(bool on) { rw.n64 = on; }
+void Rewind_SetTap(bool on) { rw.tap = on; }
 void Rewind_SetStarFont(Font font) { rwStarFont = font; }
 
 bool Rewind_Session(void) { return rw.session; }
@@ -375,7 +387,7 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
             rw.gestBoth = false;
         }
     } else {
-        /* inside: hold to rewind / fast-forward, release to pause; a tap steps one thumbnail; B (while
+        /* inside: hold to rewind / fast-forward, release to pause; a tap steps one thumbnail; A (while
          * paused) closes */
         if (rw.snap) rw.snapT += dt;
         if (rw.run >= 3) {   /* a step: done once Mednafen paused itself at stop_at */
@@ -392,7 +404,7 @@ void Rewind_Frame(float dt, bool inGame, bool zl, bool zr, bool b)
             if (dir) {
                 if (rw.inDir != dir) { rw.inDir = dir; rw.inT = 0.0f; }
                 rw.inT += dt;
-                if (rw.inT * 1000.0f >= (float)RW_HOLD_MS) { rw.run = dir; rw.inDir = 0; }
+                if (rw.inT * 1000.0f >= (float)RW_HOLD_MS && !(rw.tap && dir == 1)) { rw.run = dir; rw.inDir = 0; }   /* tap mode: a held rewind is still one step, on release */
             } else if (rw.inDir) {   /* released before RW_HOLD_MS: one thumbnail back / forward */
                 int f = (int)rw.shm->frame, st = (int)rw.shm->stride ? (int)rw.shm->stride : 60, to;
                 if (rw.inDir == 1) {   /* the newest thumbnail before this frame, or as far back as it goes */
@@ -561,6 +573,19 @@ void Rewind_LocalCtl(bool *paused, bool *rewind, bool *ff)
 }
 
 unsigned Rewind_LocalHistory(void) { return (rw.session && rw.local && rw.shm) ? rw.shm->history : 0; }
+uint32_t Rewind_LocalStopAt(void) { return (rw.session && rw.local && rw.shm) ? rw.shm->stop_at : 0; }
+uint32_t Rewind_LocalStride(void) { return (rw.session && rw.local && rw.shm && rw.shm->stride) ? rw.shm->stride : 60; }
+
+void Rewind_LocalSetOldest(bool any, uint32_t frame)
+{
+    if (!rw.session || !rw.local || !rw.shm) return;
+    rw.tapAny = any;
+    rw.tapOldest = frame;
+    volatile RewindShm *s = rw.shm;
+    s->history = any && s->frame > frame ? s->frame - frame : 0;
+    for (int i = 0; i < RW_SLOTS; i++)   /* a thumbnail before the oldest snapshot cannot be stepped to */
+        if (!any || s->slot_frame[i] < frame) s->slot_frame[i] = 0;
+}
 
 void Rewind_SetLocalFps(double fps)
 {
@@ -617,8 +642,9 @@ static void Rewind_LocalPublishEx(const unsigned char *rgb24, int w, int h, bool
         for (int i = 0; i < RW_SLOTS; i++)
             if (s->slot_frame[i] > s->frame) s->slot_frame[i] = 0;
     } else {
-        if (s->history < s->maxhist) s->history++;
         s->frame++;
+        if (rw.tap) s->history = rw.tapAny && s->frame > rw.tapOldest ? s->frame - rw.tapOldest : 0;   /* snapshots, not frames */
+        else if (s->history < s->maxhist) s->history++;
         due = s->frame % s->stride == 0;
     }
     __atomic_add_fetch(&s->seq, 1, __ATOMIC_ACQ_REL);
@@ -639,6 +665,7 @@ static void Rewind_LocalPublishEx(const unsigned char *rgb24, int w, int h, bool
 void Rewind_LocalClear(void)
 {
     if (!rw.session || !rw.local || !rw.shm) return;
+    rw.tapAny = false;
     rw.shm->history = 0;
     for (int i = 0; i < RW_SLOTS; i++) rw.shm->slot_frame[i] = 0;
 }
@@ -803,7 +830,7 @@ void Rewind_Draw(Font font, const char *capSuspend, const char *capHold, const c
     /* inside the screen (N64: Star instead of ZL) */
     const RwItem second[] = { { 0, capHold, 0 }, { rw.n64 ? 6 : 1, NULL, 9 }, { 0, capRewind, 9 },
                               { 0, capHold, 34 }, { 2, NULL, 9 }, { 0, capFF, 9 },
-                              { 4, NULL, 34 }, { 0, capBack, 9 } };
+                              { 5, NULL, 34 }, { 0, capBack, 9 } };
     Rw_Row(font, k, second, 8, xr, cy, look.cap2);
 }
 
@@ -817,6 +844,10 @@ bool Rewind_Session(void) { return false; }
 bool Rewind_NeedsDraw(void) { return false; }
 bool Rewind_LiveFrame(Texture2D *t, Rectangle *r) { (void)t; (void)r; return false; }
 void Rewind_SetN64(bool on) { (void)on; }
+void Rewind_SetTap(bool on) { (void)on; }
+void Rewind_LocalSetOldest(bool any, uint32_t frame) { (void)any; (void)frame; }
+uint32_t Rewind_LocalStopAt(void) { return 0; }
+uint32_t Rewind_LocalStride(void) { return 60; }
 void Rewind_SetStarFont(Font font) { (void)font; }
 void Rewind_BeginLocal(bool a, bool b, bool c, bool d, Rectangle e, int fw, int fh)
 { (void)a; (void)b; (void)c; (void)d; (void)e; (void)fw; (void)fh; }

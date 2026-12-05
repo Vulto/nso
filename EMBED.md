@@ -8,17 +8,17 @@ Primary implementation references:
 - `src/nso.h` — `GameEntry`, `NsoRomImport`, path/config helpers
 - `src/main.c` — data root, launch dispatch, `EMBED`/child lifecycle, external-menu signal handling
 - `src/embed.h` — embedded host, pacing, audio pump, pause/load UI, suspend slots, external bridge host side (`EMBED_IMPLEMENTATION` compiled in `main.c`)
-- `embed/nsomod.h` — in-process module ABI (`NSOMOD_API_VERSION`, currently **3**; NSO also loads **2**)
+- `systems/nsomod.h` — in-process module ABI (`NSOMOD_API_VERSION`, currently **3**; NSO also loads **2**)
 - `src/savestate.h` — save-state file naming and paired `.sav/.bmp` operations
 - `src/launch.h` — process spawn, env helpers, ROM import
 - `src/menu_launcher.c` — generic Linux/X11 child window/process-group menu launcher
 - `config/nso.cfg` — runtime data/ROM/config keys
 
 Reference integrations:
-- `embed/sm64/*` (`src/systems/n64.h`: Super Mario 64 / sm64ex) — canonical **in-process embedded** N64 decomp/PC-port adapter (GLX pbuffer, dual-DSO, wrapped platform APIs, build-specific suspend snapshots)
-- `embed/starfox/*` — in-process recomp module with native versioned snapshot wrapping
-- `embed/aerogauge/*` / AeroGauge N64Recomp module — in-process recomp, no safe live-session suspend slots
-- `embed/smb`, `embed/smw`, `embed/mm3` — other in-process module patterns
+- `systems/n64/sm64/*` (`src/systems/n64.h`: Super Mario 64 / sm64ex) — canonical **in-process embedded** N64 decomp/PC-port adapter (GLX pbuffer, dual-DSO, wrapped platform APIs, build-specific suspend snapshots)
+- `systems/n64/starfox/*` — in-process recomp module with native versioned snapshot wrapping
+- `systems/n64/aerogauge/*` / AeroGauge N64Recomp module — in-process recomp, no safe live-session suspend slots
+- `systems/nes/smb`, `systems/snes/smw`, `systems/nes/mm3` — other in-process module patterns
 - Ocarina of Time / SoH, Perfect Dark entries in `src/systems/n64.h` — **custom external-menu child** patterns (`externalMenu`, optional `externalSlots`)
 
 ---
@@ -44,7 +44,7 @@ Reference integrations:
 |---|---|
 | **Host / NSO** | The `nso` process owning the Raylib window, event loop, UI, and integration lifecycle. |
 | **Data root** | Base directory returned by `GetDataPath` logic in `src/main.c` (normally directory of the `nso` binary, overridable with `NSO_BASE_DIR`). Relative `GameEntry` paths resolve here unless stated otherwise. |
-| **Embedded module** | Shared object (`.so` on Linux) loaded in-process via `dlopen` implementing `embed/nsomod.h`, driven by `src/embed.h`. NSO keeps its single window; module renders offscreen and returns frames. |
+| **Embedded module** | Shared object (`.so` on Linux) loaded in-process via `dlopen` implementing `systems/nsomod.h`, driven by `src/embed.h`. NSO keeps its single window; module renders offscreen and returns frames. |
 | **Child process** | Separate executable spawned by `LaunchGame` (`src/main.c`, `src/launch.h`). May be unmanaged UI-wise, generically hosted, or custom-bridge hosted. |
 | **Generic menu launcher** | Linux/X11 helper mode (`nso-menu-launcher`, `src/menu_launcher.c`) that reparents/finds child window, pauses process group, and handles Continue/Restart/To Game Selection (no suspend-point protocol, except Mednafen games: see `mednafen`/`rom`). |
 | **Custom external-menu bridge** | Child implements NSO's signal/window-id/action-file protocol and pause/resume behavior (`externalMenu=true`, optional `externalSlots`). |
@@ -104,13 +104,13 @@ Applies to all integrations unless a clause is explicitly mode-specific.
 
 ---
 
-## 5. In-process embedded module contract (`embed/nsomod.h`, ABI v3)
+## 5. In-process embedded module contract (`systems/nsomod.h`, ABI v3)
 
 ### 5.1 Required export and identity
 - Module **MUST** export: `const NsomodApi *nsomod_get_api(void)` (symbol name `NSOMOD_ENTRY`).
 - `api->version` is `NSOMOD_API_VERSION_MIN` (`2`) .. `NSOMOD_API_VERSION` (`3`). Version 3 adds `aspect_x`/`aspect_y` to `NsomodFrame`; a version 2 module returns `NsomodFrameV2` and NSO reads it that way (aspect 0:0 = width:height). PC port display and everything else a PC port needs: `docs/PORT_CONTRACT.md`.
 - `fb_w > 0`, `fb_h > 0`, `fps > 0`, and valid audio declaration (`channels` 1 or 2 for `audio_pull` contract as used by host).
-- API v3 optional exports (each found with `dlsym`; missing = old behaviour), details in `embed/nsomod.h` and `docs/PORT_CONTRACT.md`:
+- API v3 optional exports (each found with `dlsym`; missing = old behaviour), details in `systems/nsomod.h` and `docs/PORT_CONTRACT.md`:
   - `const char *nsomod_raylib_version(void)`: the module's `RAYLIB_VERSION`; NSO refuses to start it when it differs from its own.
   - `bool nsomod_frame_texture(NsomodTexture *out)`, `NsomodTexture{ unsigned id; int width, height; bool flip_y; }`: the picture as a GL texture in NSO's context after each `frame()`. `flip_y` true = rows are bottom-up (OpenGL's order); NSO draws it with a negative source height onto a top-left canvas, copies into its RenderTexture, and presents that RenderTexture with a negative source height. false = top-down. Readback only for rewind thumbnails and the suspend `.bmp`.
   - `void nsomod_set_target(int width, int height, int refresh_hz)`: render limit and display refresh, with `nsomod_host_size` (start, resize).
@@ -267,7 +267,7 @@ Select the narrowest viable mode that satisfies §3, §4, and §7.
 **Goal:** run port logic as library/module inside NSO with host-controlled presentation/input/audio/menu.
 
 **Plan:**
-1. **Do not fork-edit upstream source in place.** Create `embed/<game>/` adapter (`<game>mod.c`, optional glue/build scripts, README) that compiles/links upstream objects.
+1. **Do not fork-edit upstream source in place.** Create `systems/<system>/<game>/` adapter (`<game>mod.c`, optional glue/build scripts, README) that compiles/links upstream objects.
 2. **Build as shared libraries with PIC** and stable entrypoints. Split state-bearing/game logic and renderer/adapter concerns as needed for suspend strategy.
 3. **Replace platform backends:** window/event loop, rendering surface/context integration, controller input source, audio sink, timer/frame pacing hooks, filesystem base paths, config save/load targets, fatal/error/exit handlers.
 4. **Rendering:** offscreen target (e.g. GL/Vulkan pbuffer/hidden surface), per-callback host context save/restore, RGB24 frame export at fixed dimensions/fps.
@@ -313,7 +313,7 @@ Select the narrowest viable mode that satisfies §3, §4, and §7.
 
 ### 10.1 Recommended layout
 - **Host registration:** `src/systems/<system>.h` (`GameEntry`)
-- **Embedded adapter:** `embed/<game>/` with `README.md`, build script/Makefile/CMake integration, ABI adapter, and any glue
+- **Embedded adapter:** `systems/<system>/<game>/` with `README.md`, build script/Makefile/CMake integration, ABI adapter, and any glue
 - **Runtime config:** `config/nso.cfg` key(s) for `embedRomKey` / ROM/data paths
 - **State storage:** `saves/<system-or-scope>/<game>/` under NSO data root
 - **Vendored/upstream source:** `repos/...` (prefer read-only usage from adapter perspective)
@@ -361,7 +361,7 @@ Select the narrowest viable mode that satisfies §3, §4, and §7.
 - [ ] Ensure all persistent writes are contained per §7.
 
 ### 11.4 Documentation and verification artifacts
-- [ ] Add `embed/<game>/README.md` (or equivalent) with build, config keys, controls, save locations, limitations, and pin/version notes.
+- [ ] Add `systems/<system>/<game>/README.md` (or equivalent) with build, config keys, controls, save locations, limitations, and pin/version notes.
 - [ ] Update `EMBED.md`/system docs if behavior/contract changes.
 - [ ] Record test evidence for §12 matrix.
 
@@ -413,5 +413,5 @@ An integration is **not complete** until all applicable checks pass.
 
 ## 14. Change control
 
-- Any change to `embed/nsomod.h`, menu/action protocol, slot file semantics, required env vars, or capability flags **MUST** be reflected in this document and validated against reference integrations.
+- Any change to `systems/nsomod.h`, menu/action protocol, slot file semantics, required env vars, or capability flags **MUST** be reflected in this document and validated against reference integrations.
 - New N64 decomp/recomp/PC-port integrations **MUST** include: mode rationale, containment map, capability declaration, and verification evidence per §12.

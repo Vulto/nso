@@ -38,11 +38,11 @@ PlatformEntry nes_platform = {
     .stateDir = "saves/nes/mednafen/states/" file, .externalSlots = true
 
 GameEntry nes_games[] = {
-    {   /* SMB Vanilla's official release inside NSO's window, run by NSO's embed/smb compatibility
-         * module; both downloaded into ports/NES/smb by the PC Ports tab (portget.h) */
+    {   /* SMB Vanilla's official release inside NSO's window, run by NSO's systems/nes/smb compatibility
+         * module; both downloaded into systems/nes/smb by the PC Ports tab (portget.h) */
         .title = "Super Mario Bros",
         .boxartPath = "assets/images/systems/nes/smb.png",
-        .dir = "ports/NES/smb",
+        .dir = "systems/nes/smb",
         .binary = "libnsosmb.so",
         .orient = SLOT_ORIENT_INHERIT,
         .stateDir = "saves/nes/smb",
@@ -87,7 +87,7 @@ GameEntry nes_games[] = {
     {   /* Megaman3NESRecomp (repos/nes/mm3-recomp) inside NSO's window: `make embed` */
         .title = "Mega Man 3",
         .boxartPath = "assets/images/systems/nes/mm3.png",
-        .dir = "embed/mm3",
+        .dir = "systems/nes/mm3",
         .binary = "build/libmm3mod.so",
         .orient = SLOT_ORIENT_INHERIT,
         .stateDir = "saves/nes/mm3",

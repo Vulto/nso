@@ -22,7 +22,7 @@
 typedef struct {
     const char *repoDir;   /* nso_repos[].dir of the port (the Ports tab row) */
     const char *id;        /* asset name part */
-    const char *dir;       /* NSO-relative install dir: ports/<System>/<id>, System as in roms/ */
+    const char *dir;       /* NSO-relative install dir: systems/<system>/<id> */
     const char *file;      /* NSO's compatibility module in dir (= GameEntry dir/binary) */
     const char *gameUrl;   /* the official release tarball, from the port's own project */
     const char *gameSha256;/* lowercase hex of that tarball */
@@ -63,36 +63,36 @@ bool PortGet_FindRom(const PortAsset *a, const char *root, char *dst, size_t n);
 #include <sys/stat.h>
 
 const PortAsset port_assets[] = {
-    /* SMB Vanilla 0.1.0 (Danny Spencer), run by embed/smb's libnsosmb.so (SMB1 only); the
+    /* SMB Vanilla 0.1.0 (Danny Spencer), run by systems/nes/smb's libnsosmb.so (SMB1 only); the
      * No-Intro "Super Mario Bros. (World)" dump with its header */
-    { "repos/nes/smbvanilla", "smb", "ports/NES/smb", "libnsosmb.so",
+    { "repos/nes/smbvanilla", "smb", "systems/nes/smb", "libnsosmb.so",
       "https://codeberg.org/dannysp/SMB-Vanilla/releases/download/v0.1.0/smb-vanilla-linux-x64_0.1.0.tar.gz",
       "f049617a31d111c24c25e6012e018f50445d57b4518411d2142ab5ee4ca5a6ef",
       "smb-vanilla-linux-x64_0.1.0/smbvanilla",
       "roms/NES", 40976, "ea343f4e445a9050d4b4fbac2c77d0693b1d0922", 0, NULL },
     /* Super Mario 64: sm64ex (nso-dev tag nso-20261201, same tree as sm64pc d7ca2c0), built here
-     * with embed/sm64 (libsm64mod.so, NSO's module, and libsm64game.so, the game with its assets
+     * with systems/n64/sm64 (libsm64mod.so, NSO's module, and libsm64game.so, the game with its assets
      * from the user's ROM); the US cart, .z64 */
-    { "repos/n64/sm64ex", "sm64", "ports/N64/sm64", "libsm64mod.so",
+    { "repos/n64/sm64ex", "sm64", "systems/n64/sm64", "libsm64mod.so",
       "https://github.com/nso-dev/sm64ex/archive/refs/tags/nso-20261201.tar.gz",
       "aa96b3bcd5a4fffddeb053859f78f26b93bca7bef4fb9afeaef83029f4baefb8",
       "libsm64game.so",
       "roms/N64", 8388608, "9bef1128717f958171a4afac3ed78ee2bb4e86ce", 1, "saves/n64/sm64ex" },
     /* Star Fox 64: Starship (nso-dev tag nso-20261201) with libultraship at tag nso-20261201c (nso-starship)
-     * and Torch at the upstream pin, built here with embed/starship (libstarshipmod.so, NSO's
+     * and Torch at the upstream pin, built here with systems/n64/starship (libstarshipmod.so, NSO's
      * module, and libsf64game.so, the game) plus sf64.o2r made from the user's ROM and starship.o2r;
      * the US cart, 1.0 or 1.1 (what Starship supports), .z64 */
-    { "repos/n64/starship-src", "starship", "ports/N64/starship", "libstarshipmod.so",
+    { "repos/n64/starship-src", "starship", "systems/n64/starship", "libstarshipmod.so",
       "https://github.com/nso-dev/Starship/archive/refs/tags/nso-20261201.tar.gz",
       "5d8f940605fc3749173d67d04ab90c46760c694c8442ff67d423e8cb1c8eed8f",
       "libsf64game.so",
       "roms/N64", 12582912,
       "d8b1088520f7c5f81433292a9258c1184afa1457,09f0d105f476b00efa5303a3ebc42e60a7753b7a", 1, "saves/n64/starship" },
     /* Mario Kart 64: SpaghettiKart (nso-dev tag nso-mk64-m2c, 67a9da26) with libultraship at tag nso-mk64-m2c (4a4aac50)
-     * and Torch at the upstream pin, built here with embed/spaghettikart (libspaghettikartmod.so,
+     * and Torch at the upstream pin, built here with systems/n64/spaghettikart (libspaghettikartmod.so,
      * NSO's module, and libmk64game.so, the game) plus mk64.o2r made from the user's ROM and
      * spaghetti.o2r; the US cart, .z64 */
-    { "repos/n64/spaghettikart", "spaghettikart", "ports/N64/spaghettikart", "libspaghettikartmod.so",
+    { "repos/n64/spaghettikart-src", "spaghettikart", "systems/n64/spaghettikart", "libspaghettikartmod.so",
       "https://github.com/nso-dev/SpaghettiKart/archive/refs/tags/nso-mk64-m2c.tar.gz",
       "40b9a33014ba969dd656073593cf5fd82e2fed49bb1f341c2bce3c8d718dc8ab",
       "libmk64game.so",

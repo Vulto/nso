@@ -288,6 +288,92 @@ int main(void)
         remove(path);
     }
 
+    /* Live N64 pad: saved D-mode id, Bluetooth Switch-style id. Bus and the 8-axis
+     * count must not keep the saved id. A stays button 0. D-pad axes 6/7 become 2/3. */
+    {
+        PadSysMap live;
+        memset(&live, 0, sizeof(live));
+        live.custom = true;
+        snprintf(live.joyId, sizeof(live.joyId), "00032dc8286901110008000f00000000");
+        live.b[NES_BTN_A].jsKind = PAD_JS_BUTTON; live.b[NES_BTN_A].jsIdx = 0;
+        live.b[NES_BTN_LEFT].jsKind = PAD_JS_AXIS_NEG; live.b[NES_BTN_LEFT].jsIdx = 6;
+        live.b[NES_BTN_UP].jsKind = PAD_JS_AXIS_NEG; live.b[NES_BTN_UP].jsIdx = 7;
+        CHECK(PadMap_N64Layout(live.joyId) == PAD_N64_LAYOUT_D);
+        CHECK(PadMap_N64Layout("0005057e201980010004000d00000000") == PAD_N64_LAYOUT_SWITCH);
+        CHECK(PadMap_N64Layout("0003057e200981110004000d00000000") == PAD_N64_LAYOUT_SWITCH);
+        PadMap_BindLiveN64(&live, "0005057e201980010004000d00000000");
+        CHECK(strcmp(live.joyId, "0005057e201980010004000d00000000") == 0);
+        CHECK(live.b[NES_BTN_A].jsKind == PAD_JS_BUTTON && live.b[NES_BTN_A].jsIdx == 0);
+        CHECK(live.b[NES_BTN_LEFT].jsIdx == 2 && live.b[NES_BTN_UP].jsIdx == 3);
+        PadMap_MednafenValue(&live.b[NES_BTN_A], live.joyId, val, sizeof(val));
+        CHECK(strstr(val, "joystick 0x0005057e201980010004000d00000000 button_0") != NULL);
+    }
+    /* Same Switch-style pad, USB saved and Bluetooth live: id follows the live bus, axes stay. */
+    {
+        PadSysMap live;
+        memset(&live, 0, sizeof(live));
+        snprintf(live.joyId, sizeof(live.joyId), "0003057e200981110004000d00000000");
+        live.b[NES_BTN_LEFT].jsKind = PAD_JS_AXIS_NEG; live.b[NES_BTN_LEFT].jsIdx = 2;
+        PadMap_BindLiveN64(&live, "0005057e201980010004000d00000000");
+        CHECK(strcmp(live.joyId, "0005057e201980010004000d00000000") == 0);
+        CHECK(live.b[NES_BTN_LEFT].jsIdx == 2);
+    }
+    /* Switch-style saved, D mode live: d-pad axes 2/3 become 6/7. */
+    {
+        PadSysMap live;
+        memset(&live, 0, sizeof(live));
+        snprintf(live.joyId, sizeof(live.joyId), "0003057e200981110004000d00000000");
+        live.b[NES_BTN_LEFT].jsKind = PAD_JS_AXIS_NEG; live.b[NES_BTN_LEFT].jsIdx = 2;
+        live.b[NES_BTN_UP].jsKind = PAD_JS_AXIS_NEG; live.b[NES_BTN_UP].jsIdx = 3;
+        live.b[NES_BTN_A].jsKind = PAD_JS_BUTTON; live.b[NES_BTN_A].jsIdx = 0;
+        PadMap_BindLiveN64(&live, "00032dc8286901110008000f00000000");
+        CHECK(strcmp(live.joyId, "00032dc8286901110008000f00000000") == 0);
+        CHECK(live.b[NES_BTN_LEFT].jsIdx == 6 && live.b[NES_BTN_UP].jsIdx == 7);
+        CHECK(live.b[NES_BTN_A].jsIdx == 0);
+    }
+    /* A pad that is not the N64 controller does not replace the saved id. */
+    {
+        PadSysMap live;
+        memset(&live, 0, sizeof(live));
+        snprintf(live.joyId, sizeof(live.joyId), "00032dc8286901110008000f00000000");
+        PadMap_BindLiveN64(&live, "0003045e028e01140000000000000000");
+        CHECK(strcmp(live.joyId, "00032dc8286901110008000f00000000") == 0);
+    }
+
+    /* mupen64plus (input-sdl): SDL 1.2 keysyms, nothing for the default map */
+    {
+        PadSysMap nm;
+        char mb[4096], *mw[48];
+        CHECK(PadMap_MupenKey(KEY_X) == 'x' && PadMap_MupenKey(KEY_ONE) == '1' && PadMap_MupenKey(KEY_ZERO) == '0');
+        CHECK(PadMap_MupenKey(KEY_ENTER) == 13 && PadMap_MupenKey(KEY_UP) == 273 && PadMap_MupenKey(KEY_LEFT) == 276);
+        CHECK(PadMap_MupenKey(KEY_LEFT_SHIFT) == 304 && PadMap_MupenKey(KEY_KP_1) == 257 && PadMap_MupenKey(KEY_KP_0) == 256);
+        CHECK(PadMap_MupenKey(0) == 0 && PadMap_MupenKey(KEY_F1) == 0);
+        PadMap_Defaults(&PADSYS_N64, &nm);
+        CHECK(PadMap_MupenWords(&nm, mb, sizeof(mb), mw, 48) == 0);
+        nm.custom = true;
+        {
+            int k = PadMap_MupenWords(&nm, mb, sizeof(mb), mw, 48);
+            CHECK(k == 40 && strcmp(mw[0], "--set") == 0 && strcmp(mw[1], "Input-SDL-Control1[version]=2") == 0 && strcmp(mw[3], "Input-SDL-Control1[mode]=0") == 0);
+            CHECK(strcmp(mw[5], "Input-SDL-Control1[plugged]=True") == 0 && strcmp(mw[7], "Input-SDL-Control1[device]=-1") == 0);
+            CHECK(strcmp(mw[9], "Input-SDL-Control1[DPad R]=") == 0);
+            CHECK(strcmp(mw[23], "Input-SDL-Control1[A Button]=key(120)") == 0);
+            CHECK(strcmp(mw[37], "Input-SDL-Control1[X Axis]=key(276,275)") == 0);
+            CHECK(strcmp(mw[39], "Input-SDL-Control1[Y Axis]=key(273,274)") == 0);
+        }
+        nm.b[N64_BTN_A].jsKind = PAD_JS_BUTTON; nm.b[N64_BTN_A].jsIdx = 1;
+        nm.b[N64_BTN_SLEFT].jsKind = PAD_JS_AXIS_NEG; nm.b[N64_BTN_SLEFT].jsIdx = 0;
+        nm.b[N64_BTN_SRIGHT].jsKind = PAD_JS_AXIS_POS; nm.b[N64_BTN_SRIGHT].jsIdx = 0;
+        nm.b[N64_BTN_Z].jsKind = PAD_JS_AXIS_POS; nm.b[N64_BTN_Z].jsIdx = 2;
+        {
+            int k = PadMap_MupenWords(&nm, mb, sizeof(mb), mw, 48);
+            CHECK(k == 40 && strcmp(mw[7], "Input-SDL-Control1[device]=0") == 0);
+            CHECK(strcmp(mw[23], "Input-SDL-Control1[A Button]=key(120) button(1)") == 0);
+            CHECK(strcmp(mw[19], "Input-SDL-Control1[Z Trig]=key(304) axis(2+)") == 0);
+            CHECK(strcmp(mw[37], "Input-SDL-Control1[X Axis]=key(276,275) axis(0-,0+)") == 0);
+            CHECK(PadMap_MupenWords(&nm, mb, 100, mw, 48) == 0 && PadMap_MupenWords(&nm, mb, sizeof(mb), mw, 39) == 0);
+        }
+    }
+
     if (fails) { fprintf(stderr, "%d failure(s)\n", fails); return 1; }
     puts("padmap_test: ok");
     return 0;
